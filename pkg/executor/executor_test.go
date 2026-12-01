@@ -235,7 +235,7 @@ func TestRunPreconditionNotMet(t *testing.T) {
 	assert.Equal(t, 0, fake.applyCalls)
 }
 
-func TestRunContextCancelledBeforeRun(t *testing.T) {
+func TestRunContextCanceledBeforeRun(t *testing.T) {
 	cfg, err := executor.LoadTaskConfig(t.Context(), []byte(baseTaskYAML))
 	require.NoError(t, err)
 
@@ -255,7 +255,7 @@ func TestRunContextCancelledBeforeRun(t *testing.T) {
 	assert.Equal(t, 0, fake.applyCalls)
 }
 
-func TestRunContextCancelledDuringRun(t *testing.T) {
+func TestRunContextCanceledDuringRun(t *testing.T) {
 	cfg, err := executor.LoadTaskConfig(t.Context(), []byte(baseTaskYAML))
 	require.NoError(t, err)
 
@@ -276,7 +276,7 @@ func TestRunContextCancelledDuringRun(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
-func TestRunContextCancelledWhenExecuteSucceeds(t *testing.T) {
+func TestRunContextCanceledWhenExecuteSucceeds(t *testing.T) {
 	cfg, err := executor.LoadTaskConfig(t.Context(), []byte(baseTaskYAML))
 	require.NoError(t, err)
 
@@ -409,4 +409,10 @@ metadata:
 	require.NoError(t, err)
 	assert.Equal(t, executor.StatusSuccess, res.Status)
 	assert.Equal(t, 1, fake.applyCalls)
+}
+
+func TestLoadTaskConfigSkipsNilOption(t *testing.T) {
+	cfg, err := executor.LoadTaskConfig(t.Context(), []byte(baseTaskYAML), nil)
+	require.NoError(t, err)
+	require.NotNil(t, cfg)
 }

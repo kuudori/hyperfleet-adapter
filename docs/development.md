@@ -15,7 +15,7 @@ make install-hooks  # Install pre-commit hooks (commit message + code quality)
 ```bash
 make fmt              # Format code + imports (golangci-lint fmt with gci)
 make lint             # golangci-lint (config: .golangci.yml)
-make test             # Unit tests with race detection
+make test             # Unit tests with race detection (includes the external test/consumer module)
 make test-integration # Integration tests via testcontainers (needs Docker/Podman)
 make test-all         # All of the above + make test-helm
 ```
@@ -26,7 +26,8 @@ make test-all         # All of the above + make test-helm
 |--------|-------------|
 | `make build` | Build binary |
 | `make install-hooks` | Install pre-commit hooks |
-| `make test` | Run unit tests |
+| `make test` | Run unit tests (includes the external `test/consumer` module) |
+| `make test-consumer` | Run the external consumer module against `pkg/executor` |
 | `make test-integration` | Run integration tests with envtest (unprivileged) |
 | `make test-integration-k3s` | Run integration tests with K3s (faster, may need privileges) |
 | `make test-all` | Run all tests (unit + integration + helm) |

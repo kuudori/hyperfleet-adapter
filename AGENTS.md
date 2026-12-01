@@ -16,7 +16,7 @@ Go 1.26, Cobra CLI, Viper config. `make help` lists every target, and `README.md
 make install-hooks    # pre-commit: secret scan, commitlint, gofmt, golangci-lint, go vet, file hygiene
 make fmt              # goimports -w .
 make lint             # golangci-lint, pinned in tools/go.mod, config in .golangci.yml
-make test             # promtool alert tests (test/alerts/) + unit tests with -race, excluding test/
+make test             # promtool alert tests (test/alerts/) + unit tests with -race, excluding test/, plus the external test/consumer module via test-consumer
 make test-integration # testcontainers + envtest suites in test/integration/ (needs Docker or Podman)
 make test-helm        # helm-docs check, helm lint, then template + kubeconform for several value sets and each charts/examples/ overlay
 make build            # bin/hyperfleet-adapter

@@ -101,7 +101,7 @@ test: test-alerts test-consumer ## Run unit tests with race detection
 
 .PHONY: test-consumer
 test-consumer: ## Run the external consumer module against pkg/executor
-	cd test/consumer && $(GO) test -mod=mod -race -count=1 ./...
+	cd test/consumer && $(GO) test -race -count=1 ./...
 
 .PHONY: promtool
 promtool: ## Build the pinned promtool binary
