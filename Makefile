@@ -99,9 +99,11 @@ test: test-alerts test-consumer ## Run unit tests with race detection
 	$(GO) test -v -race -coverprofile=coverage.out -timeout $(TEST_TIMEOUT) \
 		$$($(GO) list ./... | grep -v /test/)
 
+# -mod=mod keeps unit tests green when Renovate bumps root go.mod deps
+# (test/consumer/go.mod lists them as indirect, which Renovate skips).
 .PHONY: test-consumer
 test-consumer: ## Run the external consumer module against pkg/executor
-	cd test/consumer && $(GO) test -race -count=1 ./...
+	cd test/consumer && $(GO) test -mod=mod -race -count=1 ./...
 
 .PHONY: promtool
 promtool: ## Build the pinned promtool binary

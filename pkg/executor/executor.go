@@ -32,7 +32,7 @@ func New(cfg *TaskConfig, transports Registry, opts ...Option) (*Executor, error
 		}
 	}
 
-	inner, err := inner.NewExecutor(&inner.ExecutorConfig{
+	ie, err := inner.NewExecutor(&inner.ExecutorConfig{
 		Config:            cfg.cfg,
 		TransportRegistry: maps.Clone(transports),
 	})
@@ -40,7 +40,7 @@ func New(cfg *TaskConfig, transports Registry, opts ...Option) (*Executor, error
 		return nil, err
 	}
 
-	return &Executor{inner: inner}, nil
+	return &Executor{inner: ie}, nil
 }
 
 // Run executes the configured pipeline against data.
