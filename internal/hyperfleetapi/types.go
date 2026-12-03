@@ -60,6 +60,10 @@ type ClientConfig struct {
 	// Auth configures optional token-based authentication.
 	// When nil, requests are sent without an Authorization header.
 	Auth *AuthConfig `yaml:"auth,omitempty" mapstructure:"auth"`
+	// CAFile is the absolute path of a PEM CA bundle that the client trusts in
+	// addition to the system roots when verifying the API's TLS certificate.
+	// It is read once, when the client is created. Empty keeps the system roots only.
+	CAFile string `yaml:"ca_file,omitempty" mapstructure:"ca_file"`
 	// BaseURL is the base URL for all API requests (must be set by caller)
 	// Relative URLs in requests will be prefixed with this
 	BaseURL string `yaml:"base_url,omitempty" mapstructure:"base_url"`

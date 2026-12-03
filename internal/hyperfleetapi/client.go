@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +14,7 @@ import (
 	"math/big"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -119,6 +122,41 @@ func WithAuth(auth *AuthConfig) ClientOption {
 	}
 }
 
+// WithCAFile makes the client trust the PEM CA bundle at path in addition to the
+// system roots. The file is read once, in NewClient. It has no effect when a
+// client is supplied with WithHTTPClient, because that client owns its transport.
+func WithCAFile(path string) ClientOption {
+	return func(c *httpClient) {
+		c.config.CAFile = path
+	}
+}
+
+// newHTTPClient builds the default HTTP client, adding the CA bundle in caFile
+// to the system roots when it is set.
+func newHTTPClient(timeout time.Duration, caFile string) (*http.Client, error) {
+	if caFile == "" {
+		return &http.Client{Timeout: timeout}, nil
+	}
+	pem, err := os.ReadFile(filepath.Clean(caFile))
+	if err != nil {
+		return nil, fmt.Errorf("read CA file: %w", err)
+	}
+	pool, err := x509.SystemCertPool()
+	if err != nil {
+		return nil, fmt.Errorf("load system CA roots: %w", err)
+	}
+	if !pool.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("CA file %s contains no PEM certificate", caFile)
+	}
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return nil, errors.New("http.DefaultTransport is not an *http.Transport")
+	}
+	transport := base.Clone()
+	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool}
+	return &http.Client{Timeout: timeout, Transport: transport}, nil
+}
+
 // NewClient creates a new HyperFleet API client.
 //
 // Base URL resolution order:
@@ -153,9 +191,11 @@ func NewClient(opts ...ClientOption) (Client, error) {
 
 	// Create HTTP client if not provided
 	if c.client == nil {
-		c.client = &http.Client{
-			Timeout: c.config.Timeout,
+		client, err := newHTTPClient(c.config.Timeout, c.config.CAFile)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create HyperFleet API HTTP client: %w", err)
 		}
+		c.client = client
 	}
 
 	// Initialize the token source if auth is configured

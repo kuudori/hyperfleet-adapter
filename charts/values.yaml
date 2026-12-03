@@ -27,6 +27,12 @@ adapterConfig:
     baseUrl: http://hyperfleet-api:8000
     # -- API version (`HYPERFLEET_API_VERSION`)
     version: v1
+    # -- Absolute path of a PEM CA bundle the adapter trusts, in addition to the
+    # system roots, when verifying the API's TLS certificate (`HYPERFLEET_API_CA_FILE`).
+    # Empty (default) uses the system roots only. Mount the bundle with
+    # `extraVolumes` and `extraVolumeMounts`. The adapter reads it at startup only,
+    # so restart the adapter after the bundle changes.
+    caFile: ""
     # -- Token-based authentication via a Kubernetes projected service account token
     auth:
       # -- Enable token auth (`HYPERFLEET_API_AUTH_TOKEN_PATH`)

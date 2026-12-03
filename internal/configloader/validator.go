@@ -57,6 +57,9 @@ func (v *AdapterConfigValidator) ValidateStructure() error {
 		return fmt.Errorf("%s", errs.First())
 	}
 
+	if err := v.validateHyperfleetCA(); err != nil {
+		return err
+	}
 	if err := v.validateHyperfleetAuth(); err != nil {
 		return err
 	}
@@ -229,6 +232,14 @@ func validateAPIStore(path string, store StoreDefinition) error {
 	if store.TokenScheme != "" && !httpguts.ValidHeaderFieldName(store.TokenScheme) {
 		return fmt.Errorf("%s.token_scheme must be a single word of HTTP token characters, got %q",
 			path, store.TokenScheme)
+	}
+	return nil
+}
+
+func (v *AdapterConfigValidator) validateHyperfleetCA() error {
+	caFile := v.config.Clients.HyperfleetAPI.CAFile
+	if caFile != "" && !filepath.IsAbs(caFile) {
+		return fmt.Errorf("clients.hyperfleet_api.ca_file must be an absolute path, got %q", caFile)
 	}
 	return nil
 }

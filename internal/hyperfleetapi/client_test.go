@@ -3,6 +3,7 @@ package hyperfleetapi
 import (
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"net/http"
@@ -737,5 +738,56 @@ func TestClientNoAuthHeader_WhenNoAuth(t *testing.T) {
 
 	if receivedAuth != "" {
 		t.Errorf("expected no Authorization header, got %q", receivedAuth)
+	}
+}
+
+func TestNewClientCAFile(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	dir := t.TempDir()
+	validCA := filepath.Join(dir, "ca.crt")
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
+	require.NoError(t, os.WriteFile(validCA, pemBytes, 0o600))
+	invalidCA := filepath.Join(dir, "invalid.crt")
+	require.NoError(t, os.WriteFile(invalidCA, []byte("not a certificate"), 0o600))
+
+	tests := []struct {
+		name          string
+		caFile        string
+		wantCreateErr string
+		wantGetErr    bool
+	}{
+		{name: "no CA rejects the unknown server certificate", wantGetErr: true},
+		{name: "valid CA is trusted", caFile: validCA},
+		{name: "missing CA file fails at creation", caFile: filepath.Join(dir, "missing.crt"), wantCreateErr: "read CA file"},
+		{name: "invalid PEM fails at creation", caFile: invalidCA, wantCreateErr: "contains no PEM certificate"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client, err := NewClient(
+				WithBaseURL(server.URL),
+				WithCAFile(tt.caFile),
+				WithRetryAttempts(1),
+			)
+			if tt.wantCreateErr != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tt.wantCreateErr)
+				return
+			}
+			require.NoError(t, err)
+
+			resp, err := client.Get(context.Background(), "/test")
+			if tt.wantGetErr {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "x509: certificate signed by unknown authority")
+				return
+			}
+			require.NoError(t, err)
+			assert.True(t, resp.IsSuccess())
+		})
 	}
 }

@@ -39,6 +39,7 @@ clients:
     base_url: "http://hyperfleet-api:8000"
     version: "v1"
     timeout: "10s"
+    # ca_file: "/etc/hyperfleet/api-ca/ca.crt"   # optional PEM CA bundle, see below
     retry_attempts: 3
     retry_backoff: "exponential"
     base_delay: "1s"
@@ -185,6 +186,7 @@ Other version strings and non-string YAML values are also rejected.
 - `base_url` (string): Base URL for HyperFleet API requests.
 - `version` (string): API version. Default: `v1`.
 - `timeout` (duration string): HTTP client timeout. Default: `10s`.
+- `ca_file` (string): Absolute path of a PEM CA bundle that the client trusts in addition to the system roots when verifying the API's TLS certificate. Default: empty, which uses the system roots only. The adapter reads the file once, at startup, and fails to start if it is missing or has no PEM certificate. After the bundle changes, restart the adapter. Mount it with the chart's `extraVolumes` and `extraVolumeMounts` and set `adapterConfig.hyperfleetApi.caFile` (see [Deployment](deployment.md)).
 - `retry_attempts` (int): Retry attempts. Default: `3`.
 - `retry_backoff` (string): Backoff strategy (`exponential`, `linear`, `constant`). Default: `exponential`.
 - `base_delay` (duration string): Initial retry delay. Default: `1s`.
@@ -331,6 +333,7 @@ Task `schema_version` has no environment override.
 
 - `HYPERFLEET_API_BASE_URL` -> `clients.hyperfleet_api.base_url`
 - `HYPERFLEET_API_VERSION` -> `clients.hyperfleet_api.version`
+- `HYPERFLEET_API_CA_FILE` -> `clients.hyperfleet_api.ca_file`
 - `HYPERFLEET_API_TIMEOUT` -> `clients.hyperfleet_api.timeout`
 - `HYPERFLEET_API_RETRY_ATTEMPTS` -> `clients.hyperfleet_api.retry_attempts`
 - `HYPERFLEET_API_RETRY_BACKOFF` -> `clients.hyperfleet_api.retry_backoff`

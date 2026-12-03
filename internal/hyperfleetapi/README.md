@@ -129,6 +129,7 @@ func createAPIClient(apiConfig config_loader.HyperfleetAPIConfig) (hyperfleet_ap
 | `WithDefaultHeader(k, v)` | Add default header to all requests |
 | `WithConfig(c)` | Set full ClientConfig |
 | `WithHTTPClient(c)` | Use custom http.Client |
+| `WithCAFile(path)` | Trust the PEM CA bundle at `path` in addition to the system roots; read once in `NewClient`, ignored when `WithHTTPClient` is used |
 
 ## Request Options
 

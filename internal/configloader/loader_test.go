@@ -7,10 +7,12 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
 
+	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
@@ -1799,4 +1801,43 @@ func TestLoadConfigTaskConfigPathFromEnv(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, config.Resources, 1)
 	assert.Equal(t, taskOnlyManifest, config.Resources[0].Manifest)
+}
+
+func TestLoadConfigAPICAFileOverrides(t *testing.T) {
+	const (
+		fileCA = "/from/file/ca.crt"
+		envCA  = "/from/env/ca.crt"
+		flagCA = "/from/flag/ca.crt"
+	)
+	yamlWithCA := strings.Replace(testAdapterConfigYAML, "hyperfleet_api:", "hyperfleet_api:\n    ca_file: "+fileCA, 1)
+	require.NotEqual(t, testAdapterConfigYAML, yamlWithCA, "test YAML has no hyperfleet_api block to extend")
+
+	load := func(t *testing.T, flagValue string) *Config {
+		t.Helper()
+		tmpDir := t.TempDir()
+		writeMapFS(t, tmpDir, taskOnlyFS())
+		adapterPath, taskPath := createTestConfigFiles(t, tmpDir, yamlWithCA, taskOnlyYAML)
+		flags := pflag.NewFlagSet("test", pflag.ContinueOnError)
+		flags.String("hyperfleet-api-ca-file", "", "")
+		if flagValue != "" {
+			require.NoError(t, flags.Set("hyperfleet-api-ca-file", flagValue))
+		}
+		config, err := LoadConfig(
+			WithAdapterConfigPath(adapterPath), WithTaskConfigPath(taskPath), WithFlags(flags),
+		)
+		require.NoError(t, err)
+		return config
+	}
+
+	t.Run("YAML value is used", func(t *testing.T) {
+		assert.Equal(t, fileCA, load(t, "").Clients.HyperfleetAPI.CAFile)
+	})
+	t.Run("env var beats YAML", func(t *testing.T) {
+		t.Setenv("HYPERFLEET_API_CA_FILE", envCA)
+		assert.Equal(t, envCA, load(t, "").Clients.HyperfleetAPI.CAFile)
+	})
+	t.Run("flag beats env var", func(t *testing.T) {
+		t.Setenv("HYPERFLEET_API_CA_FILE", envCA)
+		assert.Equal(t, flagCA, load(t, flagCA).Clients.HyperfleetAPI.CAFile)
+	})
 }

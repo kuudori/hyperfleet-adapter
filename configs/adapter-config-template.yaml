@@ -9,6 +9,8 @@ clients:
     base_url: http://hyperfleet-api:8000
     version: v1
     timeout: 10s
+    # Optional: PEM CA bundle trusted in addition to the system roots when the API uses a private CA.
+    # ca_file: /etc/hyperfleet/api-ca/ca.crt
   broker:
     subscription_id: CHANGE_ME
     topic: CHANGE_ME

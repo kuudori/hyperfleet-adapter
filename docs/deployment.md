@@ -84,6 +84,7 @@ These fields have first-class Helm values that the chart injects as environment 
 | `adapterConfig.log.level` | Log level (`debug`, `info`, `warn`, `error`) | `LOG_LEVEL` | `info` |
 | `adapterConfig.hyperfleetApi.baseUrl` | HyperFleet API base URL | `HYPERFLEET_API_BASE_URL` | `http://hyperfleet-api:8000` |
 | `adapterConfig.hyperfleetApi.version` | API version | `HYPERFLEET_API_VERSION` | `v1` |
+| `adapterConfig.hyperfleetApi.caFile` | Absolute path of a PEM CA bundle to trust for the API's TLS certificate; mount it with `extraVolumes`/`extraVolumeMounts` | `HYPERFLEET_API_CA_FILE` (when set) | `""` |
 | `adapterConfig.hyperfleetApi.auth.enabled` | Enable token auth | — (controls volume + env vars) | `false` |
 | `adapterConfig.hyperfleetApi.auth.tokenPath` | Absolute path to the token file | `HYPERFLEET_API_AUTH_TOKEN_PATH` | `/var/run/secrets/hyperfleet/token` |
 | `adapterConfig.hyperfleetApi.auth.scheme` | Authorization header scheme sent with the token | `HYPERFLEET_API_AUTH_SCHEME` | `Bearer` |
@@ -173,6 +174,37 @@ The token file is managed by the kubelet and rotated automatically before `expir
 
 ---
 
+## Custom CA for the HyperFleet API
+
+If the API serves HTTPS with a certificate signed by a private CA, put the PEM bundle in a Secret, mount it with `extraVolumes` and `extraVolumeMounts`, and set `adapterConfig.hyperfleetApi.caFile` to the mounted path. The CA is trusted in addition to the system roots. It is **unset by default**, which keeps today's behavior.
+
+```bash
+kubectl create secret generic hyperfleet-api-ca --from-file=ca.crt=./ca.crt
+```
+
+```yaml
+adapterConfig:
+  hyperfleetApi:
+    baseUrl: https://hyperfleet-api.example.com
+    caFile: /etc/hyperfleet/api-ca/ca.crt   # sets HYPERFLEET_API_CA_FILE
+
+extraVolumes:
+  - name: api-ca
+    secret:
+      secretName: hyperfleet-api-ca
+      items:
+        - key: ca.crt
+          path: ca.crt
+extraVolumeMounts:
+  - name: api-ca
+    mountPath: /etc/hyperfleet/api-ca
+    readOnly: true
+```
+
+The adapter reads the file once, at startup, and fails to start if it is missing or contains no PEM certificate. After the Secret changes, restart the adapter, for example with `kubectl rollout restart deployment/<name>`.
+
+---
+
 ## Tracing
 
 OpenTelemetry distributed tracing. The Helm chart defaults to tracing **disabled** (the binary defaults to enabled). When no endpoint is configured, traces are written to stdout.
@@ -192,6 +224,7 @@ The chart automatically sets these environment variables from Helm values:
 | `LOG_LEVEL` | `adapterConfig.log.level` | Always |
 | `HYPERFLEET_API_BASE_URL` | `adapterConfig.hyperfleetApi.baseUrl` | Always |
 | `HYPERFLEET_API_VERSION` | `adapterConfig.hyperfleetApi.version` | Always |
+| `HYPERFLEET_API_CA_FILE` | `adapterConfig.hyperfleetApi.caFile` | When `caFile` is non-empty |
 | `HYPERFLEET_API_AUTH_TOKEN_PATH` | `adapterConfig.hyperfleetApi.auth.tokenPath` | When `auth.enabled` is `true` |
 | `HYPERFLEET_API_AUTH_SCHEME` | `adapterConfig.hyperfleetApi.auth.scheme` | When `auth.enabled` is `true` |
 | `HYPERFLEET_API_AUTH_TOKEN_CACHE_TTL` | `adapterConfig.hyperfleetApi.auth.tokenCacheTtl` | When `auth.enabled` is `true` |

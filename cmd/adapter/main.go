@@ -289,6 +289,11 @@ func createAPIClient(apiConfig configloader.HyperfleetAPIConfig) (hyperfleetapi.
 		opts = append(opts, hyperfleetapi.WithBaseURL(apiConfig.BaseURL))
 	}
 
+	// Trust an additional CA for the API's TLS certificate if configured
+	if apiConfig.CAFile != "" {
+		opts = append(opts, hyperfleetapi.WithCAFile(apiConfig.CAFile))
+	}
+
 	// Set timeout if configured (0 means use default)
 	if apiConfig.Timeout > 0 {
 		opts = append(opts, hyperfleetapi.WithTimeout(apiConfig.Timeout))
@@ -399,6 +404,11 @@ func runServe(flags *pflag.FlagSet) error {
 	}
 
 	slog.InfoContext(ctx, "adapter configuration loaded successfully", "name", config.Adapter.Name)
+	if apiCfg := config.Clients.HyperfleetAPI; apiCfg.CAFile != "" &&
+		!strings.HasPrefix(strings.ToLower(apiCfg.BaseURL), "https://") {
+		slog.WarnContext(ctx, "ca_file is set but the HyperFleet API base_url is not https, the CA will not be used",
+			"ca_file", apiCfg.CAFile)
+	}
 	slog.InfoContext(ctx, "hyperfleet api client configured",
 		"timeout", config.Clients.HyperfleetAPI.Timeout.String(),
 		"retry_attempts", config.Clients.HyperfleetAPI.RetryAttempts)
@@ -782,6 +792,8 @@ func addOverrideFlags(cmd *cobra.Command) {
 	// HyperFleet API override flags
 	cmd.Flags().String("hyperfleet-api-base-url", "", "HyperFleet API base URL. Env: HYPERFLEET_API_BASE_URL")
 	cmd.Flags().String("hyperfleet-api-version", "", "HyperFleet API version (e.g. v1). Env: HYPERFLEET_API_VERSION")
+	cmd.Flags().String("hyperfleet-api-ca-file", "",
+		"HyperFleet API PEM CA bundle trusted in addition to system roots. Env: HYPERFLEET_API_CA_FILE")
 	cmd.Flags().String("hyperfleet-api-timeout", "",
 		"HyperFleet API timeout (e.g. 10s). Env: HYPERFLEET_API_TIMEOUT")
 	cmd.Flags().Int("hyperfleet-api-retry", 0,

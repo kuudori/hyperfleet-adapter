@@ -1303,3 +1303,33 @@ func TestAdapterConfigValidator_HyperfleetAuth(t *testing.T) {
 		assert.Contains(t, err.Error(), "token_cache_ttl must not be negative")
 	})
 }
+
+func TestAdapterConfigValidator_HyperfleetCAFile(t *testing.T) {
+	tests := []struct {
+		name    string
+		caFile  string
+		wantErr string
+	}{
+		{name: "unset is valid"},
+		{name: "absolute path is valid", caFile: "/etc/hyperfleet/api-ca/ca.crt"},
+		{
+			name:    "relative path is an error",
+			caFile:  "certs/ca.crt",
+			wantErr: `clients.hyperfleet_api.ca_file must be an absolute path, got "certs/ca.crt"`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &AdapterConfig{Adapter: AdapterInfo{Name: "test-adapter"}}
+			cfg.Clients.HyperfleetAPI.CAFile = tt.caFile
+			err := NewAdapterConfigValidator(cfg, "").ValidateStructure()
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.wantErr)
+		})
+	}
+}

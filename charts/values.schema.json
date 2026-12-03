@@ -40,6 +40,10 @@
             "version": {
               "type": "string",
               "description": "API version (HYPERFLEET_API_VERSION)"
+            },
+            "caFile": {
+              "type": "string",
+              "description": "Absolute path to a PEM CA bundle trusted in addition to the system roots when verifying the API TLS certificate (HYPERFLEET_API_CA_FILE); empty disables it"
             }
           }
         },

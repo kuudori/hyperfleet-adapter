@@ -175,6 +175,8 @@ All event failures are ACKed (not retried) to avoid infinite loops on non-transi
 |-------------|-------|------------|
 | `"HyperFleet API request returned retryable status"` | API returning 5xx, 408, or 429 | Check HyperFleet API health |
 | `"API request failed: ... after N attempt(s)"` | All retries exhausted | API may be down or overloaded |
+| `"tls: failed to verify certificate: x509: certificate signed by unknown authority"` | The API certificate comes from a CA the adapter does not trust. The adapter starts normally and fails on the first request that calls the API | Mount the CA bundle with `extraVolumes`/`extraVolumeMounts` and set `adapterConfig.hyperfleetApi.caFile` (see [deployment.md](deployment.md#custom-ca-for-the-hyperfleet-api)). The file is read once at startup, so restart the adapter after it changes |
+| `"ca_file is set but the HyperFleet API base_url is not https, the CA will not be used"` | `clients.hyperfleet_api.ca_file` is set with an `http://` base URL | Use an `https://` `base_url`, or unset `ca_file` |
 | `"context canceled"` | Request timed out | Increase `spec.clients.hyperfleetApi.timeout` or check API latency |
 
 The adapter retries on 5xx, 408 (Request Timeout), and 429 (Too Many Requests) with configurable backoff (exponential, linear, or constant).

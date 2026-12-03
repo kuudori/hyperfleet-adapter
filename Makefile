@@ -213,6 +213,25 @@ test-helm: verify-helm-docs ## Test Helm charts (lint, template, validate, kubec
 		--set adapterConfig.hyperfleetApi.version=v1 | $(call gotool,kubeconform) $(KUBECONFORM_FLAGS)
 	@echo "HyperFleet API config template OK"
 	@echo ""
+	@echo "Testing template with custom HyperFleet API CA..."
+	@output=$$(helm template test-release charts/ \
+		--set image.registry=quay.io \
+		--set image.repository=openshift-hyperfleet/hyperfleet-adapter \
+		--set image.tag=test \
+		--set adapterConfig.yaml="apiVersion: hyperfleet.redhat.com/v1alpha1" \
+		--set adapterTaskConfig.yaml="apiVersion: hyperfleet.redhat.com/v1alpha1" \
+		--set broker.type=googlepubsub \
+		--set broker.googlepubsub.subscriptionId=test-sub \
+		--set broker.googlepubsub.topic=test-topic \
+		--set adapterConfig.hyperfleetApi.caFile=/etc/hyperfleet/api-ca/ca.crt \
+		--set-json 'extraVolumes=[{"name":"api-ca","secret":{"secretName":"hyperfleet-api-ca"}}]' \
+		--set-json 'extraVolumeMounts=[{"name":"api-ca","mountPath":"/etc/hyperfleet/api-ca","readOnly":true}]') \
+		&& echo "$$output" | grep -q 'name: HYPERFLEET_API_CA_FILE' \
+		&& echo "$$output" | grep -q 'mountPath: /etc/hyperfleet/api-ca' \
+		|| { echo "ERROR: expected HYPERFLEET_API_CA_FILE and the CA mount in rendered output"; exit 1; }; \
+		echo "$$output" | $(call gotool,kubeconform) $(KUBECONFORM_FLAGS)
+	@echo "HyperFleet API CA template OK"
+	@echo ""
 	@echo "Testing template with PDB enabled..."
 	helm template test-release charts/ \
 		--set image.registry=quay.io \
