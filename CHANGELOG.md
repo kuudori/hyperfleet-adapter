@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Public `pkg/executor` library that runs an adapter task config against an event payload without the broker, HyperFleet API or deployment config; `make test-consumer` runs an external module against it as part of `make test` ([HYPERFLEET-1689](https://issues.redhat.com/browse/HYPERFLEET-1689))
 - `pkg/executor` fills `Result.Resources` with per-resource outcomes and `Result.Payloads` with the built post payloads, numbers as `json.Number` ([HYPERFLEET-1691](https://issues.redhat.com/browse/HYPERFLEET-1691))
 - `pkg/executor.WithMetricsRegisterer` records resource deletion metrics on a caller-supplied Prometheus registerer; metrics are off by default and require `WithAdapterName`. The new `pkg/metrics.RegisterRecorder` returns an error instead of panicking, and reuses a recorder with the same labels ([HYPERFLEET-1690](https://issues.redhat.com/browse/HYPERFLEET-1690))
+- `make test-deps` fails when the OCM SDK, the broker library, the CloudEvents SDK or an OTLP exporter becomes reachable from `pkg/executor`, and runs as part of `make test` ([HYPERFLEET-1692](https://issues.redhat.com/browse/HYPERFLEET-1692))
 
 ### Changed
 
