@@ -3,6 +3,8 @@
 package metrics
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -74,7 +76,7 @@ func normalizeDeletionStatus(status string) string {
 // which allows dry-run mode to skip metrics without nil checks at every call site.
 type Recorder struct {
 	eventsProcessed    *prometheus.CounterVec
-	processingDuration prometheus.Observer
+	processingDuration prometheus.Histogram
 	errorsTotal        *prometheus.CounterVec
 	apiAuthFailures    *prometheus.CounterVec
 	deletionTotal      *prometheus.CounterVec
@@ -90,6 +92,71 @@ func NewRecorder(component, version, adapterName string, reg prometheus.Register
 		reg = prometheus.DefaultRegisterer
 	}
 
+	r := newRecorder(component, version, adapterName)
+	reg.MustRegister(recorderCollector{r})
+
+	return r
+}
+
+// RegisterRecorder is like [NewRecorder], but returns an error instead of
+// panicking. A nil reg is an error and does not select
+// prometheus.DefaultRegisterer.
+//
+// If reg holds a Recorder with the same component, version and adapterName,
+// RegisterRecorder returns it, and the callers share series. Any other conflict
+// is an error, including a caller's collector equal to one of these metrics.
+func RegisterRecorder(component, version, adapterName string, reg prometheus.Registerer) (*Recorder, error) {
+	if reg == nil {
+		return nil, errors.New("register adapter metrics: registerer is required")
+	}
+
+	r := newRecorder(component, version, adapterName)
+	err := reg.Register(recorderCollector{r})
+	if err == nil {
+		return r, nil
+	}
+
+	if registered, ok := errors.AsType[prometheus.AlreadyRegisteredError](err); ok {
+		if existing, ok := registered.ExistingCollector.(recorderCollector); ok {
+			return existing.recorder, nil
+		}
+	}
+	return nil, fmt.Errorf("register adapter metrics: %w", err)
+}
+
+// recorderCollector makes a registry accept or reject all metrics of a Recorder
+// together.
+type recorderCollector struct {
+	recorder *Recorder
+}
+
+func (c recorderCollector) Describe(ch chan<- *prometheus.Desc) {
+	for _, m := range c.metrics() {
+		m.Describe(ch)
+	}
+}
+
+func (c recorderCollector) Collect(ch chan<- prometheus.Metric) {
+	for _, m := range c.metrics() {
+		m.Collect(ch)
+	}
+}
+
+func (c recorderCollector) metrics() []prometheus.Collector {
+	r := c.recorder
+	return []prometheus.Collector{
+		r.eventsProcessed,
+		r.processingDuration,
+		r.errorsTotal,
+		r.apiAuthFailures,
+		r.deletionTotal,
+		r.deletionDuration,
+		r.deletionInProgress,
+	}
+}
+
+// newRecorder creates the adapter collectors without registering them.
+func newRecorder(component, version, adapterName string) *Recorder {
 	eventsProcessed := prometheus.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "hyperfleet_adapter_events_processed_total",
@@ -181,14 +248,6 @@ func NewRecorder(component, version, adapterName string, reg prometheus.Register
 		},
 		[]string{"resource_type"},
 	)
-
-	reg.MustRegister(eventsProcessed)
-	reg.MustRegister(processingDuration)
-	reg.MustRegister(errorsTotal)
-	reg.MustRegister(apiAuthFailures)
-	reg.MustRegister(deletionTotal)
-	reg.MustRegister(deletionDuration)
-	reg.MustRegister(deletionInProgress)
 
 	return &Recorder{
 		eventsProcessed:    eventsProcessed,

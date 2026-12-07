@@ -9,12 +9,39 @@ import (
 	"strings"
 
 	inner "github.com/openshift-hyperfleet/hyperfleet-adapter/internal/executor"
+	"github.com/openshift-hyperfleet/hyperfleet-adapter/pkg/metrics"
+	"github.com/openshift-hyperfleet/hyperfleet-adapter/pkg/version"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
-type options struct{}
+type options struct {
+	registerer prometheus.Registerer
+}
 
 // Option configures an Executor created by New.
 type Option func(*options)
+
+// WithMetricsRegisterer registers the Executor's metrics with reg. A nil reg
+// disables metrics.
+//
+// The metrics have these labels:
+//   - component: the [WithAdapterName] value
+//   - adapter_name: a short name derived from component
+//   - version: [github.com/openshift-hyperfleet/hyperfleet-adapter/pkg/version.Version]
+//
+// Without [WithAdapterName], component and adapter_name are empty.
+//
+// Executors with equal labels on one registerer share series. A registration
+// conflict makes [New] return an error. See [metrics.RegisterRecorder].
+//
+// [Executor.Run] updates only the resource deletion metrics. The event,
+// processing duration, error and API auth failure metrics are registered but
+// never updated, because only the adapter's event handler records them.
+func WithMetricsRegisterer(reg prometheus.Registerer) Option {
+	return func(o *options) {
+		o.registerer = reg
+	}
+}
 
 // Executor runs a validated task config against event payloads.
 type Executor struct {
@@ -35,10 +62,26 @@ func New(cfg *TaskConfig, transports Registry, opts ...Option) (*Executor, error
 		}
 	}
 
-	ie, err := inner.NewExecutor(&inner.ExecutorConfig{
+	config := &inner.ExecutorConfig{
 		Config:            cfg.cfg,
 		TransportRegistry: maps.Clone(transports),
-	})
+	}
+
+	if o.registerer != nil {
+		// Validate first, so a rejected config registers nothing.
+		if err := inner.ValidateExecutorConfig(config); err != nil {
+			return nil, err
+		}
+		component := cfg.cfg.Adapter.Name
+		recorder, err := metrics.RegisterRecorder(
+			component, version.Version, metrics.ExtractAdapterName(component), o.registerer)
+		if err != nil {
+			return nil, fmt.Errorf("create metrics recorder: %w", err)
+		}
+		config.MetricsRecorder = recorder
+	}
+
+	ie, err := inner.NewExecutor(config)
 	if err != nil {
 		return nil, err
 	}
