@@ -1,6 +1,7 @@
 package executor_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -147,8 +148,22 @@ func TestMetricsRegistrationConflict(t *testing.T) {
 	assert.Equal(t, []string{deletedTotal}, familyNames(t, registry))
 }
 
+func TestMetricsRequireAdapterName(t *testing.T) {
+	// Each name leaves the component or adapter_name label empty.
+	for _, name := range []string{"", "  ", "adapter-"} {
+		t.Run(fmt.Sprintf("%q", name), func(t *testing.T) {
+			registry := prometheus.NewRegistry()
+
+			exec, err := newMetricsExecutor(t, name, executor.WithMetricsRegisterer(registry))
+			require.ErrorContains(t, err, "empty metrics identity")
+			assert.Nil(t, exec)
+			assert.Empty(t, familyNames(t, registry))
+		})
+	}
+}
+
 func TestMetricsRejectedConfigRegistersNothing(t *testing.T) {
-	cfg, err := executor.LoadTaskConfig(t.Context(), []byte(apiCallTaskYAML))
+	cfg, err := executor.LoadTaskConfig(t.Context(), []byte(apiCallTaskYAML), executor.WithAdapterName("a"))
 	require.NoError(t, err)
 	registry := prometheus.NewRegistry()
 

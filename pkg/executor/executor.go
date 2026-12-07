@@ -29,7 +29,8 @@ type Option func(*options)
 //   - adapter_name: a short name derived from component
 //   - version: [github.com/openshift-hyperfleet/hyperfleet-adapter/pkg/version.Version]
 //
-// Without [WithAdapterName], component and adapter_name are empty.
+// [New] returns an error if component or adapter_name would be empty, for example
+// without [WithAdapterName].
 //
 // Executors with equal labels on one registerer share series. A registration
 // conflict makes [New] return an error. See [metrics.RegisterRecorder].
@@ -73,8 +74,13 @@ func New(cfg *TaskConfig, transports Registry, opts ...Option) (*Executor, error
 			return nil, err
 		}
 		component := cfg.cfg.Adapter.Name
-		recorder, err := metrics.RegisterRecorder(
-			component, version.Version, metrics.ExtractAdapterName(component), o.registerer)
+		adapterName := metrics.ExtractAdapterName(strings.TrimSpace(component))
+		if strings.TrimSpace(adapterName) == "" {
+			return nil, fmt.Errorf(
+				"create metrics recorder: adapter name %q produces an empty metrics identity, see WithAdapterName",
+				component)
+		}
+		recorder, err := metrics.RegisterRecorder(component, version.Version, adapterName, o.registerer)
 		if err != nil {
 			return nil, fmt.Errorf("create metrics recorder: %w", err)
 		}
