@@ -119,6 +119,33 @@ func TestMetricsSharedRegistry(t *testing.T) {
 	assert.Equal(t, float64(1), deletedCount(t, registry, "b"))
 }
 
+// Run records only the deletion metrics; the event handler owns the others.
+func TestMetricsRunLeavesEventMetricsUntouched(t *testing.T) {
+	registry := prometheus.NewRegistry()
+	exec, err := newMetricsExecutor(t, "a", executor.WithMetricsRegisterer(registry))
+	require.NoError(t, err)
+
+	runDelete(t, exec)
+
+	require.Equal(t, float64(1), deletedCount(t, registry, "a"))
+	families, err := registry.Gather()
+	require.NoError(t, err)
+	byName := make(map[string]*dto.MetricFamily, len(families))
+	for _, f := range families {
+		byName[f.GetName()] = f
+	}
+	for _, name := range []string{
+		"hyperfleet_adapter_events_processed_total",
+		"hyperfleet_adapter_errors_total",
+		"hyperfleet_adapter_api_auth_failures_total",
+	} {
+		assert.Empty(t, byName[name].GetMetric(), "%s has series", name)
+	}
+	duration := byName["hyperfleet_adapter_event_processing_duration_seconds"]
+	require.Len(t, duration.GetMetric(), 1)
+	assert.Zero(t, duration.GetMetric()[0].GetHistogram().GetSampleCount())
+}
+
 func TestMetricsDefaultOff(t *testing.T) {
 	before := familyNames(t, prometheus.DefaultGatherer)
 
