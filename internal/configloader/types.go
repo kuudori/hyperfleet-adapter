@@ -552,7 +552,7 @@ type SelectorConfig struct {
 
 // PostConfig represents post-processing configuration
 type PostConfig struct {
-	Payloads    []Payload    `yaml:"payloads,omitempty" validate:"dive"`
+	Payloads    []Payload    `yaml:"payloads,omitempty" validate:"unique=Name,dive"`
 	PostActions []PostAction `yaml:"post_actions,omitempty" validate:"dive"`
 }
 

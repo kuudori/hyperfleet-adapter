@@ -379,6 +379,7 @@ func (v *TaskConfigValidator) ValidateSemantic() error {
 	// Run all semantic validators
 	v.validatePreconditionAPICallForbidden()
 	v.validateReservedVariableNames()
+	v.validatePayloadNameCollisions()
 	v.validateParamSources()
 	v.validateParamAPICallTemplates()
 	v.validateParamFileSources()
@@ -443,6 +444,36 @@ func (v *TaskConfigValidator) validateReservedVariableNames() {
 	if v.config.Post != nil {
 		for i, payload := range v.config.Post.Payloads {
 			check(payload.Name, fmt.Sprintf("%s.%s[%d].%s", FieldPost, FieldPayloads, i, FieldName))
+		}
+	}
+}
+
+// validatePayloadNameCollisions rejects a post payload named like a param, an
+// API-call precondition or a capture. They share one params map, so the built
+// payload would replace that value.
+func (v *TaskConfigValidator) validatePayloadNameCollisions() {
+	if v.config.Post == nil {
+		return
+	}
+
+	kinds := make(map[string]string)
+	for _, param := range v.config.Params {
+		kinds[param.Name] = "param"
+	}
+	for _, precond := range v.config.Preconditions {
+		// Only API-call preconditions store a response and captures.
+		if precond.APICall == nil {
+			continue
+		}
+		kinds[precond.Name] = "precondition"
+		for _, capture := range precond.Capture {
+			kinds[capture.Name] = "capture"
+		}
+	}
+	for i, payload := range v.config.Post.Payloads {
+		if kind, ok := kinds[payload.Name]; ok {
+			v.errors.Add(fmt.Sprintf("%s.%s[%d].%s", FieldPost, FieldPayloads, i, FieldName),
+				fmt.Sprintf("%q is also a %s name", payload.Name, kind))
 		}
 	}
 }

@@ -195,6 +195,8 @@ Every error starts with the path of the field. Structural validation stops at th
 | `resources[N].recreate_on_change is unsupported for remote transport` | A remote resource sets `recreate_on_change` | Remove it. It works only on the local transport |
 | `resources[N].discovery is required` | A resource has no `discovery` | Add `by_name` or `by_selectors` |
 | `"<name>" is a reserved variable name` | A param or capture is named `adapter`, `config`, `env`, `event`, `resources` or `resource_states` | Rename it |
+| `"<name>" is also a <param\|precondition\|capture> name` | A post payload has the same name as a param, an API-call precondition or a capture | Rename the payload, and update the templates that read it |
+| `post.payloads: contains duplicate name values` | Two post payloads have the same name | Rename one, and update the templates that read it |
 | `resources[N].manifest: line N: <field> must be a literal value` | `apiVersion` or `kind` is a template | Write a literal value |
 | Resources phase fails with `missing hyperfleet.io/generation annotation` | A remote manifest has no generation annotation. The adapter checks it at apply time and in a dry run | Add `hyperfleet.io/generation: "{{ .generation }}"` |
 | A remote resource stays `unsynced` for several passes | The mirror has not synced, or a write or delete is still in flight | Check that the store and the remote cluster side run. Do not report `False` for it; see [Status conditions for remote resources](adapter-authoring-guide.md#status-conditions-for-remote-resources) |

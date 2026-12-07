@@ -2,6 +2,7 @@ package executor_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -185,7 +186,7 @@ func TestRunSuccess(t *testing.T) {
 	assert.Nil(t, res.Errors)
 	assert.False(t, res.ResourcesSkipped)
 	assert.Empty(t, res.SkipReason)
-	assert.Nil(t, res.Resources)
+	assert.Equal(t, []executor.ResourceOutcome{{Name: "ns", Operation: executor.OperationCreate}}, res.Resources)
 	assert.Nil(t, res.Payloads)
 	assert.Equal(t, 1, fake.applyCalls)
 }
@@ -212,6 +213,10 @@ func TestRunPipelineFailure(t *testing.T) {
 	assert.Equal(t, executor.StatusFailed, res.Status)
 	require.Contains(t, res.Errors, executor.PhaseResources)
 	assert.ErrorContains(t, res.Errors[executor.PhaseResources], "apply boom")
+	require.Len(t, res.Resources, 1)
+	assert.Equal(t, "ns", res.Resources[0].Name)
+	assert.Empty(t, res.Resources[0].Operation)
+	assert.ErrorContains(t, res.Resources[0].Error, "apply boom")
 }
 
 func TestRunPreconditionNotMet(t *testing.T) {
@@ -232,7 +237,152 @@ func TestRunPreconditionNotMet(t *testing.T) {
 	assert.Nil(t, res.Errors)
 	assert.True(t, res.ResourcesSkipped)
 	assert.NotEmpty(t, res.SkipReason)
+	assert.Nil(t, res.Resources)
 	assert.Equal(t, 0, fake.applyCalls)
+}
+
+const payloadTaskHeaderYAML = `
+schema_version: "2.0"
+params:
+  - name: clusterId
+    source: event.id
+    type: string
+    required: true
+post:
+  payloads:
+    - name: first
+      build:
+        id: "{{ .clusterId }}"
+        gen:
+          expression: "9007199254740993"
+    - name: gated
+      when:
+        expression: "clusterId == 'nope'"
+      build:
+        id: "{{ .clusterId }}"
+`
+
+const brokenPayloadsYAML = `
+    - name: broken
+      build:
+        bad: "{{ index .clusterId 99 }}"
+    - name: after
+      build:
+        id: "{{ .clusterId }}"
+`
+
+func TestRunPayloads(t *testing.T) {
+	onlyFirst := map[string]any{
+		"first": map[string]any{"id": "c1", "gen": json.Number("9007199254740993")},
+	}
+
+	tests := []struct {
+		wantPayloads  map[string]any
+		event         any
+		name          string
+		taskYAML      string
+		wantErrPhase  executor.Phase
+		wantErrSubstr string
+	}{
+		{
+			name:         "no post actions and a false when",
+			taskYAML:     payloadTaskHeaderYAML,
+			event:        map[string]any{"id": "c1"},
+			wantPayloads: onlyFirst,
+		},
+		{
+			name:          "build failure keeps only earlier payloads",
+			taskYAML:      payloadTaskHeaderYAML + brokenPayloadsYAML,
+			event:         map[string]any{"id": "c1"},
+			wantPayloads:  onlyFirst,
+			wantErrPhase:  executor.PhasePostActions,
+			wantErrSubstr: "failed to build payload 'broken'",
+		},
+		{
+			name:          "run ends before the post phase",
+			taskYAML:      payloadTaskHeaderYAML,
+			event:         map[string]any{},
+			wantErrPhase:  executor.PhaseParamExtraction,
+			wantErrSubstr: "clusterId",
+		},
+		{
+			name:          "event data does not parse",
+			taskYAML:      payloadTaskHeaderYAML,
+			event:         []byte("{"),
+			wantErrPhase:  executor.PhaseParamExtraction,
+			wantErrSubstr: "failed to parse event data",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := executor.LoadTaskConfig(t.Context(), []byte(tt.taskYAML))
+			require.NoError(t, err)
+			exec, err := executor.New(cfg, executor.Registry{
+				executor.KubernetesTransport: {Client: newFakeTransport()},
+			})
+			require.NoError(t, err)
+
+			res, err := exec.Run(t.Context(), tt.event)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantPayloads, res.Payloads)
+			assert.Nil(t, res.Resources)
+
+			if tt.wantErrPhase == "" {
+				assert.Equal(t, executor.StatusSuccess, res.Status)
+				assert.Nil(t, res.Errors)
+				return
+			}
+			assert.Equal(t, executor.StatusFailed, res.Status)
+			require.Len(t, res.Errors, 1)
+			assert.ErrorContains(t, res.Errors[tt.wantErrPhase], tt.wantErrSubstr)
+		})
+	}
+}
+
+func TestLoadTaskConfigRejectsPayloadNameCollisions(t *testing.T) {
+	tests := []struct {
+		name     string
+		payloads string
+		wantErr  string
+	}{
+		{
+			name: "payload named like a param",
+			payloads: `
+    - name: clusterId
+      build:
+        status: ready
+`,
+			wantErr: `post.payloads[0].name: "clusterId" is also a param name`,
+		},
+		{
+			name: "two payloads with one name",
+			payloads: `
+    - name: statusPayload
+      build:
+        status: ready
+    - name: statusPayload
+      build:
+        status: done
+`,
+			wantErr: "post.payloads: contains duplicate name values",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			taskYAML := `
+schema_version: "2.0"
+params:
+  - name: clusterId
+    source: event.id
+post:
+  payloads:` + tt.payloads
+
+			_, err := executor.LoadTaskConfig(t.Context(), []byte(taskYAML))
+			require.ErrorContains(t, err, tt.wantErr)
+		})
+	}
 }
 
 func TestRunContextCanceledBeforeRun(t *testing.T) {
