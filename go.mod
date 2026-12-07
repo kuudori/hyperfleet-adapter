@@ -3,7 +3,7 @@ module github.com/openshift-hyperfleet/hyperfleet-adapter
 go 1.26.0
 
 require (
-	cel.dev/cel-go v0.32.0
+	cel.dev/cel-go v0.33.4
 	github.com/Masterminds/semver/v3 v3.5.0
 	github.com/alicebob/miniredis/v2 v2.41.0
 	github.com/cloudevents/sdk-go/v2 v2.16.2
