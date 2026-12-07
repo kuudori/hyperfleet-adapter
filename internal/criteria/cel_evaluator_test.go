@@ -605,6 +605,25 @@ func TestCELEvaluatorExtStrings(t *testing.T) {
 	})
 }
 
+// celListLength returns the number of elements of a CEL list result.
+//
+// cel-go v0.33 returns a native slice view from slice() (types.MaybeSliceList),
+// so a list result is no longer always []ref.Val. Reading the length through
+// this helper keeps the test independent from the concrete Go representation.
+func celListLength(t *testing.T, value any) int {
+	t.Helper()
+
+	switch vals := value.(type) {
+	case []ref.Val:
+		return len(vals)
+	case []interface{}:
+		return len(vals)
+	default:
+		t.Fatalf("expected a CEL list result, got %T", value)
+		return 0
+	}
+}
+
 func TestCELEvaluatorExtLists(t *testing.T) {
 	ctx := NewEvaluationContext()
 	ctx.Set("tags", []interface{}{"production", "tier-1", "us-east", "tier-1"})
@@ -644,9 +663,7 @@ func TestCELEvaluatorExtLists(t *testing.T) {
 		result, err := evaluator.EvaluateSafe(`tags.slice(0, 2)`)
 		require.NoError(t, err)
 		require.False(t, result.HasError())
-		vals, ok := result.Value.([]ref.Val)
-		require.True(t, ok)
-		assert.Len(t, vals, 2)
+		assert.Equal(t, 2, celListLength(t, result.Value))
 	})
 
 	t.Run("flatten collapses nested lists", func(t *testing.T) {
