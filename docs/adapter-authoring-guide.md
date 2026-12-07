@@ -1025,6 +1025,8 @@ Each value takes one of three forms:
 
 A post-action sends a payload with `body: "{{ .statusPayload }}"`. The template renders the payload as JSON.
 
+A payload name must differ from every other payload, param, API-call precondition and capture name. Otherwise the config does not load.
+
 Always set `observed_generation` with a CEL expression. A Go template produces a string, but the API expects an integer:
 
 ```yaml

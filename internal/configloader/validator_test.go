@@ -680,6 +680,76 @@ func TestValidateReservedVariableNames(t *testing.T) {
 	})
 }
 
+func TestValidatePayloadNameCollisions(t *testing.T) {
+	apiCall := &APICall{Method: "GET", URL: "/clusters"}
+	configure := func(payloadName string) *AdapterTaskConfig {
+		cfg := baseTaskConfig()
+		cfg.Params = []Parameter{{Name: "clusterId", Source: StringSource("event.id")}}
+		cfg.Preconditions = []Precondition{
+			{
+				ActionBase: ActionBase{Name: "getCluster", APICall: apiCall},
+				Capture: []CaptureField{
+					{Name: "phase", FieldExpressionDef: FieldExpressionDef{Field: "status.phase"}},
+				},
+			},
+			{ActionBase: ActionBase{Name: "isReady"}, Expression: "true"},
+		}
+		cfg.Post = &PostConfig{Payloads: []Payload{
+			{Name: payloadName, Build: map[string]any{"status": "ready"}},
+		}}
+		return cfg
+	}
+
+	tests := []struct {
+		name        string
+		payloadName string
+		wantKind    string
+	}{
+		{name: "param", payloadName: "clusterId", wantKind: "param"},
+		{name: "api call precondition", payloadName: "getCluster", wantKind: "precondition"},
+		{name: "capture", payloadName: "phase", wantKind: "capture"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			v := newTaskValidator(configure(tt.payloadName))
+			require.NoError(t, v.ValidateStructure())
+
+			err := v.ValidateSemantic()
+			require.Error(t, err)
+			var verrs *ValidationErrors
+			require.ErrorAs(t, err, &verrs)
+			require.Len(t, verrs.Errors, 1, "only the name collision should be rejected: %v", err)
+			assert.Equal(t, "post.payloads[0].name", verrs.Errors[0].Path)
+			assert.Equal(t, `"`+tt.payloadName+`" is also a `+tt.wantKind+` name`, verrs.Errors[0].Message)
+		})
+	}
+
+	t.Run("precondition without api call may share a payload name", func(t *testing.T) {
+		v := newTaskValidator(configure("isReady"))
+		require.NoError(t, v.ValidateStructure())
+		require.NoError(t, v.ValidateSemantic())
+	})
+
+	t.Run("distinct names", func(t *testing.T) {
+		v := newTaskValidator(configure("statusPayload"))
+		require.NoError(t, v.ValidateStructure())
+		require.NoError(t, v.ValidateSemantic())
+	})
+}
+
+func TestValidatePayloadNamesUnique(t *testing.T) {
+	cfg := baseTaskConfig()
+	cfg.Post = &PostConfig{Payloads: []Payload{
+		{Name: "statusPayload", Build: map[string]any{"status": "ready"}},
+		{Name: "statusPayload", Build: map[string]any{"status": "done"}},
+	}}
+
+	err := newTaskValidator(cfg).ValidateStructure()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "post.payloads: contains duplicate name values")
+}
+
 func TestPayloadValidate(t *testing.T) {
 	tests := []struct {
 		payload   Payload
