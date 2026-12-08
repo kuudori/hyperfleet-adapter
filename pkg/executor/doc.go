@@ -12,10 +12,12 @@
 //
 // # Defaults and observability
 //
-// [New] runs with no environment variables, run-time file system, HyperFleet
-// API client, or metrics recorder. Task configs with an api_call or a file
-// parameter fail [New]. Logs go to [log/slog.Default] and spans come from the
-// global OpenTelemetry TracerProvider; the host configures both.
+// [New] runs with no environment variables, run-time file system, or HyperFleet
+// API client. Task configs with an api_call or a file parameter fail [New].
+// Logs go to [log/slog.Default] and spans come from the global OpenTelemetry
+// TracerProvider; the host configures both.
+//
+// [New] registers and records no metrics without [WithMetricsRegisterer].
 //
 // # Usage
 //

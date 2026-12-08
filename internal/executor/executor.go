@@ -24,7 +24,7 @@ const ResourceNotFoundReason = "ResourceNotFound"
 
 // NewExecutor creates a new Executor with the given configuration
 func NewExecutor(config *ExecutorConfig) (*Executor, error) {
-	if err := validateExecutorConfig(config); err != nil {
+	if err := ValidateExecutorConfig(config); err != nil {
 		return nil, err
 	}
 
@@ -36,7 +36,9 @@ func NewExecutor(config *ExecutorConfig) (*Executor, error) {
 	}, nil
 }
 
-func validateExecutorConfig(config *ExecutorConfig) error {
+// ValidateExecutorConfig returns the error that NewExecutor returns for config.
+// Use it to check config before you register metrics.
+func ValidateExecutorConfig(config *ExecutorConfig) error {
 	if config == nil {
 		return fmt.Errorf("config is required")
 	}

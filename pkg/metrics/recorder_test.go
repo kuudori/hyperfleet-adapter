@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"net/http"
 	"testing"
 	"time"
 
@@ -447,4 +448,101 @@ func TestRecordDeletion_Normalization(t *testing.T) {
 	assert.Equal(t, float64(1), counts["Unknown/success"], "Empty resourceType should normalize to Unknown")
 	// valid values unchanged
 	assert.Equal(t, float64(1), counts["ServiceAccount/success"], "Valid values should be preserved")
+}
+
+const resourcesDeletedTotal = "hyperfleet_adapter_resources_deleted_total"
+
+func TestRegisterRecorder_ReusesCollectors(t *testing.T) {
+	registry := prometheus.NewRegistry()
+	first, err := RegisterRecorder("test-adapter", "v0.1.0", "test", registry)
+	require.NoError(t, err)
+	second, err := RegisterRecorder("test-adapter", "v0.1.0", "test", registry)
+	require.NoError(t, err)
+
+	for _, recorder := range []*Recorder{first, second} {
+		recorder.RecordEventProcessed("success")
+		recorder.ObserveProcessingDuration(time.Millisecond)
+		recorder.RecordError("resources")
+		recorder.RecordAPIAuthFailure(http.StatusUnauthorized)
+		recorder.RecordDeletion("Namespace", DeletionStatusSuccess)
+		recorder.ObserveDeletionDuration("Namespace", time.Millisecond)
+		recorder.IncDeletionInProgress("Namespace")
+	}
+
+	families, err := registry.Gather()
+	require.NoError(t, err)
+
+	values := make(map[string]float64)
+	for _, f := range families {
+		require.Len(t, f.GetMetric(), 1, f.GetName())
+		m := f.GetMetric()[0]
+		values[f.GetName()] = m.GetCounter().GetValue() + m.GetGauge().GetValue() +
+			float64(m.GetHistogram().GetSampleCount())
+	}
+	assert.Equal(t, map[string]float64{
+		"hyperfleet_adapter_events_processed_total":             2,
+		"hyperfleet_adapter_event_processing_duration_seconds":  2,
+		"hyperfleet_adapter_errors_total":                       2,
+		"hyperfleet_adapter_api_auth_failures_total":            2,
+		resourcesDeletedTotal:                                   2,
+		"hyperfleet_adapter_resource_deletion_duration_seconds": 2,
+		"hyperfleet_adapter_resource_deletions_in_progress":     2,
+	}, values)
+}
+
+func TestRegisterRecorder_ReturnsRegisteredRecorder(t *testing.T) {
+	tests := map[string]func(*prometheus.Registry) prometheus.Registerer{
+		"registry": func(r *prometheus.Registry) prometheus.Registerer { return r },
+		"wrapped registerer": func(r *prometheus.Registry) prometheus.Registerer {
+			return prometheus.WrapRegistererWith(prometheus.Labels{"host": "h"}, r)
+		},
+	}
+
+	for name, wrap := range tests {
+		t.Run(name, func(t *testing.T) {
+			reg := wrap(prometheus.NewRegistry())
+			first := NewRecorder("test-adapter", "v0.1.0", "test", reg)
+
+			second, err := RegisterRecorder("test-adapter", "v0.1.0", "test", reg)
+			require.NoError(t, err)
+			assert.Same(t, first, second)
+		})
+	}
+}
+
+func TestRegisterRecorder_Conflict(t *testing.T) {
+	equal := func() *Recorder { return newRecorder("test-adapter", "v0.1.0", "test") }
+
+	tests := map[string]prometheus.Collector{
+		"different help": prometheus.NewCounter(prometheus.CounterOpts{
+			Name: resourcesDeletedTotal,
+			Help: "Something else",
+		}),
+		"one equal metric":                 equal().errorsTotal,
+		"all metrics in another collector": struct{ prometheus.Collector }{recorderCollector{equal()}},
+	}
+
+	for name, held := range tests {
+		t.Run(name, func(t *testing.T) {
+			registry := prometheus.NewRegistry()
+			require.NoError(t, registry.Register(held))
+
+			recorder, err := RegisterRecorder("test-adapter", "v0.1.0", "test", registry)
+			require.ErrorContains(t, err, "register adapter metrics")
+			assert.Nil(t, recorder)
+
+			// A registered Recorder gathers its processing duration histogram
+			// even when unused.
+			assert.True(t, registry.Unregister(held), "held collector was unregistered")
+			families, err := registry.Gather()
+			require.NoError(t, err)
+			assert.Empty(t, families)
+		})
+	}
+}
+
+func TestRegisterRecorder_NilRegisterer(t *testing.T) {
+	recorder, err := RegisterRecorder("test-adapter", "v0.1.0", "test", nil)
+	require.Error(t, err)
+	assert.Nil(t, recorder)
 }

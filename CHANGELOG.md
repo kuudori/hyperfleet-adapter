@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `clients.hyperfleet_api.auth.scheme` (Helm: `adapterConfig.hyperfleetApi.auth.scheme`) configures the Authorization header scheme sent with the service account token; defaults to `Bearer` for backwards compatibility, set to `ServiceAccount` when fronted by a gateway that differentiates human-jwt callers from machine callers ([HYPERFLEET-1480](https://issues.redhat.com/browse/HYPERFLEET-1480))
 - Public `pkg/executor` library that runs an adapter task config against an event payload without the broker, HyperFleet API or deployment config; `make test-consumer` runs an external module against it as part of `make test` ([HYPERFLEET-1689](https://issues.redhat.com/browse/HYPERFLEET-1689))
 - `pkg/executor` fills `Result.Resources` with per-resource outcomes and `Result.Payloads` with the built post payloads, numbers as `json.Number` ([HYPERFLEET-1691](https://issues.redhat.com/browse/HYPERFLEET-1691))
+- `pkg/executor.WithMetricsRegisterer` records resource deletion metrics on a caller-supplied Prometheus registerer; metrics are off by default and require `WithAdapterName`. The new `pkg/metrics.RegisterRecorder` returns an error instead of panicking, and reuses a recorder with the same labels ([HYPERFLEET-1690](https://issues.redhat.com/browse/HYPERFLEET-1690))
 
 ### Changed
 
