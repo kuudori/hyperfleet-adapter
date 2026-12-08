@@ -8,8 +8,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,6 +26,153 @@ func TestNewClient(t *testing.T) {
 	client, err := NewClient(WithBaseURL("http://localhost:8080"))
 	require.NoError(t, err)
 	require.NotNil(t, client)
+}
+
+func TestClientRequestURL(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		_, _ = io.WriteString(w, r.RequestURI)
+	}))
+	defer server.Close()
+	baseURL := server.URL + "/fleet"
+	otherHost := strings.Replace(server.URL, "127.0.0.1", "localhost", 1)
+	otherScheme := strings.Replace(server.URL, "http:", "https:", 1)
+	const outsideOrigin = "outside the configured HyperFleet API origin"
+	const ambiguousPath = "ambiguous path"
+
+	client, err := NewClient(WithBaseURL(baseURL+"/"), WithRetryAttempts(1))
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name, method, url, want, wantError string
+	}{
+		{name: "absolute same origin", url: baseURL + "/cl%75sters?fields=status", want: "/fleet/cl%75sters?fields=status"},
+		{name: "exact base path", url: baseURL, want: "/fleet"},
+		{name: "slash relative", url: "/clusters", want: "/fleet/clusters"},
+		{name: "relative", url: "clusters", want: "/fleet/clusters"},
+		{name: "cross host GET", method: http.MethodGet, url: otherHost + "/fleet", wantError: outsideOrigin},
+		{name: "cross host PUT", method: http.MethodPut, url: otherHost + "/fleet", wantError: outsideOrigin},
+		{name: "wrong port", url: "http://127.0.0.1:1/fleet", wantError: outsideOrigin},
+		{name: "wrong scheme", url: otherScheme + "/fleet", wantError: outsideOrigin},
+		{name: "wrong path", url: baseURL + "-other/clusters", wantError: "outside the configured HyperFleet API base path"},
+		{name: "traversal", url: baseURL + "/../other", wantError: ambiguousPath},
+		{name: "encoded traversal", url: baseURL + "/%2e%2e/other", wantError: ambiguousPath},
+		{name: "relative traversal", url: "/../other", wantError: ambiguousPath},
+		{name: "network path", url: "//example.com/fleet", wantError: "host without a scheme"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := requests.Load()
+			var resp *Response
+			var err error
+			if tc.method == http.MethodPut {
+				resp, err = client.Put(t.Context(), tc.url, []byte(`{}`))
+			} else {
+				resp, err = client.Get(t.Context(), tc.url)
+			}
+			if tc.wantError != "" {
+				require.ErrorContains(t, err, tc.wantError)
+				assert.Equal(t, before, requests.Load())
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, string(resp.Body))
+			assert.Equal(t, before+1, requests.Load())
+		})
+	}
+}
+
+func TestClientRedirectPolicy(t *testing.T) {
+	var externalRequests atomic.Int32
+	external := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		externalRequests.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer external.Close()
+
+	var loopRequests, externalRedirects atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/fleet/local":
+			http.Redirect(w, r, "/outside-base", http.StatusFound)
+		case "/fleet/external":
+			externalRedirects.Add(1)
+			http.Redirect(w, r, external.URL+"/target", http.StatusTemporaryRedirect)
+		case "/fleet/loop":
+			loopRequests.Add(1)
+			http.Redirect(w, r, "/fleet/loop", http.StatusFound)
+		case "/outside-base":
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	client, err := NewClient(WithBaseURL(server.URL+"/fleet"), WithRetryAttempts(1))
+	require.NoError(t, err)
+
+	resp, err := client.Get(t.Context(), "/local")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+
+	retrying, err := NewClient(WithBaseURL(server.URL+"/fleet"), WithRetryAttempts(3),
+		WithRetryBackoff(BackoffConstant), WithBaseDelay(time.Millisecond))
+	require.NoError(t, err)
+	_, err = retrying.Post(t.Context(), "/external", []byte(`{}`))
+	require.ErrorIs(t, err, errRedirectOrigin)
+	assert.Zero(t, externalRequests.Load())
+	assert.EqualValues(t, 1, externalRedirects.Load(), "rejected redirects must not be retried")
+
+	_, err = client.Get(t.Context(), "/loop")
+	require.ErrorIs(t, err, errRedirectLimit)
+	assert.EqualValues(t, 10, loopRequests.Load())
+
+	t.Run("custom redirect callback", func(t *testing.T) {
+		var called int
+		custom := &http.Client{CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			called++
+			assert.Len(t, via, 1)
+			assert.Equal(t, "/outside-base", req.URL.Path)
+			return http.ErrUseLastResponse
+		}}
+		client, err := NewClient(WithBaseURL(server.URL+"/fleet"), WithHTTPClient(custom), WithRetryAttempts(1))
+		require.NoError(t, err)
+		resp, err := client.Get(t.Context(), "/local")
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusFound, resp.StatusCode)
+		assert.Equal(t, 1, called)
+	})
+
+	t.Run("custom callback cannot move the redirect to another origin", func(t *testing.T) {
+		target, err := url.Parse(external.URL)
+		require.NoError(t, err)
+		custom := &http.Client{CheckRedirect: func(req *http.Request, _ []*http.Request) error {
+			req.URL = target
+			return nil
+		}}
+		client, err := NewClient(WithBaseURL(server.URL+"/fleet"), WithHTTPClient(custom), WithRetryAttempts(1))
+		require.NoError(t, err)
+		_, err = client.Get(t.Context(), "/local")
+		require.ErrorIs(t, err, errRedirectOrigin)
+		assert.Zero(t, externalRequests.Load())
+	})
+}
+
+func TestGetOriginEffectivePort(t *testing.T) {
+	origin := func(raw string) apiOrigin {
+		u, err := url.Parse(raw)
+		require.NoError(t, err)
+		o, err := getOrigin(u)
+		require.NoError(t, err)
+		return o
+	}
+	base := origin("https://api.example.com/fleet")
+	assert.Equal(t, base, origin("https://API.example.com:443/fleet/clusters"))
+	assert.NotEqual(t, base, origin("https://api.example.com:8443/fleet"))
+	assert.NotEqual(t, base, origin("http://api.example.com:443/fleet"))
+	assert.Equal(t, origin("http://api.example.com"), origin("http://api.example.com:80"))
+	assert.Equal(t, origin("https://[::1]"), origin("https://[::1]:443"))
 }
 
 func TestNewClientMissingBaseURL(t *testing.T) {

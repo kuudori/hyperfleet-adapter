@@ -13,7 +13,9 @@ import (
 	"math"
 	"math/big"
 	"net/http"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -32,6 +34,13 @@ const (
 	EnvAPIVersion = "HYPERFLEET_API_VERSION"
 )
 
+const maxRedirects = 10
+
+var (
+	errRedirectOrigin = errors.New("HyperFleet API redirect must remain on the configured origin")
+	errRedirectLimit  = fmt.Errorf("stopped after %d redirects", maxRedirects)
+)
+
 // -----------------------------------------------------------------------------
 // HTTP Client Implementation
 // -----------------------------------------------------------------------------
@@ -40,8 +49,10 @@ const (
 type httpClient struct {
 	client      *http.Client
 	config      *ClientConfig
+	baseURL     *url.URL
 	tokenSource *fileTokenSource
 	authScheme  string
+	origin      apiOrigin
 }
 
 // ClientOption is a functional option for configuring the client
@@ -163,7 +174,7 @@ func newHTTPClient(timeout time.Duration, caFile string) (*http.Client, error) {
 //  1. WithBaseURL option (takes precedence)
 //  2. HYPERFLEET_API_BASE_URL env var (last-resort fallback)
 //
-// Returns an error if base URL is not configured via either method.
+// Returns an error if the base URL is missing or invalid.
 // This function owns the environment variable fallback logic; callers should
 // pass the configured value via WithBaseURL if available, otherwise NewClient
 // reads the env var as a last resort.
@@ -189,6 +200,12 @@ func NewClient(opts ...ClientOption) (Client, error) {
 			EnvBaseURL)
 	}
 
+	var err error
+	c.baseURL, c.origin, err = parseBaseURL(c.config.BaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("invalid HyperFleet API base URL: %w", err)
+	}
+
 	// Create HTTP client if not provided
 	if c.client == nil {
 		client, err := newHTTPClient(c.config.Timeout, c.config.CAFile)
@@ -197,6 +214,7 @@ func NewClient(opts ...ClientOption) (Client, error) {
 		}
 		c.client = client
 	}
+	c.installRedirectPolicy()
 
 	// Initialize the token source if auth is configured
 	if c.config.Auth != nil && c.config.Auth.TokenPath != "" {
@@ -233,6 +251,10 @@ func (c *httpClient) Do(ctx context.Context, req *Request) (*Response, error) {
 	if req == nil {
 		return nil, errors.New("request cannot be nil")
 	}
+	resolvedURL, err := c.resolveURL(req.URL)
+	if err != nil {
+		return nil, apierrors.NewAPIError(req.Method, req.URL, 0, "", nil, 0, 0, err)
+	}
 
 	// Determine retry configuration
 	retryAttempts := c.config.RetryAttempts
@@ -260,8 +282,13 @@ func (c *httpClient) Do(ctx context.Context, req *Request) (*Response, error) {
 				time.Since(startTime), fmt.Errorf("context canceled: %w", err))
 		}
 
-		resp, err := c.doRequest(ctx, req)
+		resp, err := c.doRequest(ctx, req, resolvedURL)
 		if err != nil {
+			// The server may have committed the request before redirecting.
+			if errors.Is(err, errRedirectOrigin) {
+				return nil, apierrors.NewAPIError(req.Method, req.URL, 0, "", nil, attempt,
+					time.Since(startTime), err)
+			}
 			lastErr = err
 			slog.WarnContext(ctx, "hyperfleet api request failed",
 				"attempt", attempt, "max_attempts", retryAttempts, "error", err)
@@ -314,27 +341,124 @@ func (c *httpClient) Do(ctx context.Context, req *Request) (*Response, error) {
 	return nil, apierrors.NewAPIError(req.Method, req.URL, 0, "", nil, retryAttempts, duration, lastErr)
 }
 
-// resolveURL resolves the request URL by prepending base URL if the URL is relative.
-// A URL is considered relative if it starts with "/" and doesn't have a scheme.
-func (c *httpClient) resolveURL(url string) string {
-	// If URL already has a scheme, use it as-is
-	if strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "https://") {
-		return url
+type apiOrigin struct {
+	scheme string
+	host   string
+	port   string
+}
+
+func getOrigin(u *url.URL) (apiOrigin, error) {
+	if u == nil || u.Opaque != "" || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return apiOrigin{}, errors.New("URL must be an absolute HTTP or HTTPS URL with a host")
 	}
 
-	// Prepend base URL for relative paths
-	baseURL := strings.TrimSuffix(c.config.BaseURL, "/")
-	if !strings.HasPrefix(url, "/") {
-		url = "/" + url
+	port := u.Port()
+	if port == "" {
+		port = "80"
+		if u.Scheme == "https" {
+			port = "443"
+		}
 	}
-	return baseURL + url
+	return apiOrigin{scheme: u.Scheme, host: strings.ToLower(u.Hostname()), port: port}, nil
+}
+
+func validatePath(u *url.URL) error {
+	if u.Path == "" || u.Path == "/" {
+		return nil
+	}
+	// Cleaning the decoded path must not change the base-path boundary.
+	trimmed := strings.TrimSuffix(u.Path, "/")
+	if path.Clean(trimmed) != trimmed {
+		return errors.New("URL contains an ambiguous path")
+	}
+	return nil
+}
+
+func parseBaseURL(raw string) (*url.URL, apiOrigin, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil, apiOrigin{}, errors.New("malformed URL")
+	}
+	origin, err := getOrigin(u)
+	if err != nil {
+		return nil, apiOrigin{}, err
+	}
+	if u.ForceQuery || u.RawQuery != "" || strings.Contains(raw, "#") {
+		return nil, apiOrigin{}, errors.New("URL must not contain a query or fragment")
+	}
+	if err := validatePath(u); err != nil {
+		return nil, apiOrigin{}, err
+	}
+	return u, origin, nil
+}
+
+// resolveURL validates every initial request after resolving it. Relative paths
+// are appended to the base path, even when they start with a slash.
+func (c *httpClient) resolveURL(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", errors.New("malformed HyperFleet API request URL")
+	}
+	if !u.IsAbs() {
+		if strings.HasPrefix(raw, "//") {
+			return "", errors.New("HyperFleet API request URL must not contain a host without a scheme")
+		}
+		raw = strings.TrimSuffix(c.baseURL.String(), "/") + "/" + strings.TrimPrefix(raw, "/")
+		u, err = url.Parse(raw)
+		if err != nil {
+			return "", errors.New("malformed HyperFleet API request URL")
+		}
+	}
+
+	origin, err := getOrigin(u)
+	if err != nil {
+		return "", err
+	}
+	if origin != c.origin {
+		return "", errors.New("request URL is outside the configured HyperFleet API origin")
+	}
+	basePath := strings.TrimSuffix(c.baseURL.Path, "/")
+	if basePath != "" {
+		if u.Path != basePath && !strings.HasPrefix(u.Path, basePath+"/") {
+			return "", errors.New("request URL is outside the configured HyperFleet API base path")
+		}
+		if err := validatePath(u); err != nil {
+			return "", err
+		}
+	}
+	return raw, nil
+}
+
+func (c *httpClient) installRedirectPolicy() {
+	// Don't modify an http.Client the caller may also use elsewhere.
+	client := *c.client
+	checkRedirect := client.CheckRedirect
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		// Redirects must stay on the configured origin but may leave the base path.
+		origin, err := getOrigin(req.URL)
+		if err != nil || origin != c.origin {
+			return errRedirectOrigin
+		}
+		if len(via) >= maxRedirects {
+			return errRedirectLimit
+		}
+		if checkRedirect != nil {
+			if err := checkRedirect(req, via); err != nil {
+				return err
+			}
+			// A custom callback can change the destination.
+			origin, err := getOrigin(req.URL)
+			if err != nil || origin != c.origin {
+				return errRedirectOrigin
+			}
+		}
+		return nil
+	}
+	c.client = &client
 }
 
 // doRequest performs a single HTTP request without retry logic
-func (c *httpClient) doRequest(ctx context.Context, req *Request) (*Response, error) {
-	// Resolve URL (prepend base URL if relative)
-	resolvedURL := c.resolveURL(req.URL)
-
+func (c *httpClient) doRequest(ctx context.Context, req *Request, resolvedURL string) (*Response, error) {
 	// Create child span for this HTTP request (new span_id, same trace_id as parent event)
 	// Use method-only span name to avoid high cardinality; URL is in attributes
 	spanName := fmt.Sprintf("HTTP %s", req.Method)

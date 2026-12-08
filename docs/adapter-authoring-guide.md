@@ -438,6 +438,8 @@ params:
 
 > **Security:** A token in a header is a credential. Make sure that request logs, proxies and service meshes do not record the `Authorization` header.
 
+For `params` API calls and `post_actions`, request URLs must stay on the configured HyperFleet API origin (scheme and host, including port) and within its base path; redirects may change the path but must stay on the same origin.
+
 `conditionStatus()` returns `"Unknown"` when the object has no condition of that type. So compare with `!= "True"` when you mean "not true now". A missing condition then counts as "not true".
 
 ### Types, required and default

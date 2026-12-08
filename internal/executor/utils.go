@@ -257,9 +257,7 @@ func ExecuteAPICall(
 
 // buildHyperfleetAPICallURL builds a full HyperFleet API URL when a relative path is provided.
 // It uses hyperfleet API client settings from execution context config.
-// Since the hyperfleetapi.Client always prepends its baseURL to the path,
-// this function returns a relative path that the client can use correctly.
-// If the URL is absolute and contains the baseURL, the relative path is extracted.
+// Absolute URLs are left unchanged for the client to validate.
 func buildHyperfleetAPICallURL(apiCallURL string, execCtx *ExecutionContext) string {
 	if apiCallURL == "" {
 		return apiCallURL
@@ -270,39 +268,7 @@ func buildHyperfleetAPICallURL(apiCallURL string, execCtx *ExecutionContext) str
 
 	// Parse the input URL to check if it's absolute
 	parsedURL, err := url.Parse(apiCallURL)
-	if err != nil {
-		return apiCallURL
-	}
-
-	// If the URL is absolute (has a scheme like http:// or https://)
-	if parsedURL.Scheme != "" {
-		// Parse the baseURL to extract its path for comparison
-		baseURLStr := execCtx.Config.Clients.HyperfleetAPI.BaseURL
-		if baseURLStr == "" {
-			return apiCallURL
-		}
-
-		baseURL, err := url.Parse(baseURLStr)
-		if err != nil {
-			return apiCallURL
-		}
-
-		// Check if the absolute URL starts with our baseURL (same scheme, host, and path prefix)
-		if parsedURL.Scheme == baseURL.Scheme && parsedURL.Host == baseURL.Host {
-			// Extract the relative path by removing the baseURL's path prefix
-			basePath := strings.TrimSuffix(baseURL.Path, "/")
-			relativePath := parsedURL.Path
-			if basePath != "" && strings.HasPrefix(relativePath, basePath) {
-				relativePath = strings.TrimPrefix(relativePath, basePath)
-			}
-			// Ensure the path starts with /
-			if !strings.HasPrefix(relativePath, "/") {
-				relativePath = "/" + relativePath
-			}
-			return relativePath
-		}
-
-		// For absolute URLs not matching our baseURL, return as-is
+	if err != nil || parsedURL.IsAbs() {
 		return apiCallURL
 	}
 
