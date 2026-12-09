@@ -13,6 +13,17 @@ import (
 	"github.com/openshift-hyperfleet/hyperfleet-applier/pkg/desire"
 )
 
+// requireType rejects an identity that names a record of another desire type.
+// The service routes by the identity, so a typed operation that sent such a
+// request would read or mutate that other type's record; from this operation
+// the named record does not exist.
+func requireType(id desire.Identity, want desire.DesireType) error {
+	if id.Type == want {
+		return nil
+	}
+	return fmt.Errorf("desire type %q does not name a record of type %s: %w", id.Type, want, desire.ErrNotFound)
+}
+
 func (s *Store) create(
 	ctx context.Context, id desire.Identity, owner string, body wire.DesireWrite, matches func(*wire.Desire) bool,
 ) (*wire.Desire, error) {
@@ -54,7 +65,12 @@ func (s *Store) create(
 }
 
 // Delete recovery compares versions. Recreating a record can reuse the original version.
-func (s *Store) delete(ctx context.Context, id desire.Identity, owner string, version int64) error {
+func (s *Store) delete(
+	ctx context.Context, id desire.Identity, want desire.DesireType, owner string, version int64,
+) error {
+	if err := requireType(id, want); err != nil {
+		return err
+	}
 	if err := s.checkOwner(owner); err != nil {
 		return err
 	}
@@ -116,6 +132,9 @@ func (s *Store) CreateApplyDesire(ctx context.Context, d desire.ApplyDesire) (de
 
 // GetApplyDesire implements desire.SpecStore.
 func (s *Store) GetApplyDesire(ctx context.Context, id desire.Identity) (desire.ApplyDesire, error) {
+	if err := requireType(id, desire.TypeApply); err != nil {
+		return desire.ApplyDesire{}, fmt.Errorf("get apply record: %w", err)
+	}
 	w, err := s.retrier().getRecord(ctx, id)
 	if err != nil {
 		return desire.ApplyDesire{}, fmt.Errorf("get apply record: %w", err)
@@ -129,6 +148,9 @@ func (s *Store) GetApplyDesire(ctx context.Context, id desire.Identity) (desire.
 func (s *Store) UpdateApplyDesireSpec(
 	ctx context.Context, id desire.Identity, spec desire.ApplySpec, owner string, version int64,
 ) (desire.ApplyDesire, error) {
+	if err := requireType(id, desire.TypeApply); err != nil {
+		return desire.ApplyDesire{}, fmt.Errorf("update apply record: %w", err)
+	}
 	if err := s.checkOwner(owner); err != nil {
 		return desire.ApplyDesire{}, fmt.Errorf("update apply record: %w", err)
 	}
@@ -178,7 +200,7 @@ func (s *Store) UpdateApplyDesireSpec(
 
 // DeleteApplyDesire implements desire.SpecStore.
 func (s *Store) DeleteApplyDesire(ctx context.Context, id desire.Identity, owner string, version int64) error {
-	return s.delete(ctx, id, owner, version)
+	return s.delete(ctx, id, desire.TypeApply, owner, version)
 }
 
 // CreateDeleteDesire implements desire.SpecStore.
@@ -193,6 +215,9 @@ func (s *Store) CreateDeleteDesire(ctx context.Context, d desire.DeleteDesire) (
 
 // GetDeleteDesire implements desire.SpecStore.
 func (s *Store) GetDeleteDesire(ctx context.Context, id desire.Identity) (desire.DeleteDesire, error) {
+	if err := requireType(id, desire.TypeDelete); err != nil {
+		return desire.DeleteDesire{}, fmt.Errorf("get delete record: %w", err)
+	}
 	w, err := s.retrier().getRecord(ctx, id)
 	if err != nil {
 		return desire.DeleteDesire{}, fmt.Errorf("get delete record: %w", err)
@@ -202,7 +227,7 @@ func (s *Store) GetDeleteDesire(ctx context.Context, id desire.Identity) (desire
 
 // DeleteDeleteDesire implements desire.SpecStore.
 func (s *Store) DeleteDeleteDesire(ctx context.Context, id desire.Identity, owner string, version int64) error {
-	return s.delete(ctx, id, owner, version)
+	return s.delete(ctx, id, desire.TypeDelete, owner, version)
 }
 
 // CreateReadDesire implements desire.SpecStore.
@@ -218,6 +243,9 @@ func (s *Store) CreateReadDesire(ctx context.Context, d desire.ReadDesire) (desi
 
 // GetReadDesire implements desire.SpecStore.
 func (s *Store) GetReadDesire(ctx context.Context, id desire.Identity) (desire.ReadDesire, error) {
+	if err := requireType(id, desire.TypeRead); err != nil {
+		return desire.ReadDesire{}, fmt.Errorf("get read record: %w", err)
+	}
 	w, err := s.retrier().getRecord(ctx, id)
 	if err != nil {
 		return desire.ReadDesire{}, fmt.Errorf("get read record: %w", err)
@@ -227,5 +255,5 @@ func (s *Store) GetReadDesire(ctx context.Context, id desire.Identity) (desire.R
 
 // DeleteReadDesire implements desire.SpecStore.
 func (s *Store) DeleteReadDesire(ctx context.Context, id desire.Identity, owner string, version int64) error {
-	return s.delete(ctx, id, owner, version)
+	return s.delete(ctx, id, desire.TypeRead, owner, version)
 }

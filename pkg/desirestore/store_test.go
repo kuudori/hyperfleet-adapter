@@ -744,6 +744,70 @@ func TestUsageErrorsMakeNoRequest(t *testing.T) {
 	assert.Empty(t, f.recorded())
 }
 
+func TestMismatchedTypeAccessorsMakeNoRequest(t *testing.T) {
+	f := newFakeServer(t, "")
+	s, _ := newTestStore(t, f.srv.URL)
+	ctx := t.Context()
+
+	id := coreID(desire.TypeApply, "typed-guard")
+	created, createErr := s.CreateApplyDesire(ctx, newApply(id, configMap("typed-guard", 1)))
+	require.NoError(t, createErr)
+
+	spec := desire.ApplySpec{KubeContent: configMap("typed-guard", 2)}
+	calls := []struct {
+		name string
+		run  func(id desire.Identity) error
+		want desire.DesireType
+	}{
+		{"GetApplyDesire", func(id desire.Identity) error {
+			_, err := s.GetApplyDesire(ctx, id)
+			return err
+		}, desire.TypeApply},
+		{"GetDeleteDesire", func(id desire.Identity) error {
+			_, err := s.GetDeleteDesire(ctx, id)
+			return err
+		}, desire.TypeDelete},
+		{"GetReadDesire", func(id desire.Identity) error {
+			_, err := s.GetReadDesire(ctx, id)
+			return err
+		}, desire.TypeRead},
+		{"DeleteApplyDesire", func(id desire.Identity) error {
+			return s.DeleteApplyDesire(ctx, id, testOwner, created.Version)
+		}, desire.TypeApply},
+		{"DeleteDeleteDesire", func(id desire.Identity) error {
+			return s.DeleteDeleteDesire(ctx, id, testOwner, created.Version)
+		}, desire.TypeDelete},
+		{"DeleteReadDesire", func(id desire.Identity) error {
+			return s.DeleteReadDesire(ctx, id, testOwner, created.Version)
+		}, desire.TypeRead},
+		{"UpdateApplyDesireSpec", func(id desire.Identity) error {
+			_, err := s.UpdateApplyDesireSpec(ctx, id, spec, testOwner, created.Version)
+			return err
+		}, desire.TypeApply},
+	}
+	for _, call := range calls {
+		for _, kind := range desire.AllTypes() {
+			if kind == call.want {
+				continue
+			}
+			t.Run(call.name+" with "+string(kind)+" identity", func(t *testing.T) {
+				wrong := id
+				wrong.Type = kind
+				before := len(f.recorded())
+				require.ErrorIs(t, call.run(wrong), desire.ErrNotFound)
+				assert.Len(t, f.recorded(), before)
+			})
+		}
+	}
+
+	// The seeding create is the only request; the Apply record is untouched.
+	assert.Len(t, f.recorded(), 1)
+	got, err := s.GetApplyDesire(ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, created.Version, got.Version)
+	assert.JSONEq(t, string(configMap("typed-guard", 1)), string(got.Spec.KubeContent))
+}
+
 func TestDeleteByPrefixUnsupported(t *testing.T) {
 	s, err := New("https://store.example", testCreds{identity: testOwner})
 	require.NoError(t, err)
