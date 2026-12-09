@@ -24,9 +24,24 @@ func requireType(id desire.Identity, want desire.DesireType) error {
 	return fmt.Errorf("desire type %q does not name a record of type %s: %w", id.Type, want, desire.ErrNotFound)
 }
 
+// requireCreateType rejects a create whose identity names a record of another
+// desire type. The service routes by the identity, so the request would create
+// that other type's record; the in-process backends enforce the same rule
+// through each desire's Validate.
+func requireCreateType(id desire.Identity, want desire.DesireType) error {
+	if id.Type == want {
+		return nil
+	}
+	return &UsageError{Reason: fmt.Sprintf("identity type must be %q, got %q", want, id.Type)}
+}
+
 func (s *Store) create(
-	ctx context.Context, id desire.Identity, owner string, body wire.DesireWrite, matches func(*wire.Desire) bool,
+	ctx context.Context, id desire.Identity, want desire.DesireType, owner string, body wire.DesireWrite,
+	matches func(*wire.Desire) bool,
 ) (*wire.Desire, error) {
+	if err := requireCreateType(id, want); err != nil {
+		return nil, err
+	}
 	if err := s.checkOwner(owner); err != nil {
 		return nil, err
 	}
@@ -121,7 +136,7 @@ func (s *Store) deleteResult(ctx context.Context, resp *response, wasAmbiguous b
 
 // CreateApplyDesire implements desire.SpecStore.
 func (s *Store) CreateApplyDesire(ctx context.Context, d desire.ApplyDesire) (desire.ApplyDesire, error) {
-	w, err := s.create(ctx, d.Identity, d.Owner,
+	w, err := s.create(ctx, d.Identity, desire.TypeApply, d.Owner,
 		wire.DesireWrite{ResourceId: d.OriginID, KubeContent: d.Spec.KubeContent},
 		func(w *wire.Desire) bool { return jsonEqual(w.KubeContent, d.Spec.KubeContent) })
 	if err != nil {
@@ -205,7 +220,7 @@ func (s *Store) DeleteApplyDesire(ctx context.Context, id desire.Identity, owner
 
 // CreateDeleteDesire implements desire.SpecStore.
 func (s *Store) CreateDeleteDesire(ctx context.Context, d desire.DeleteDesire) (desire.DeleteDesire, error) {
-	w, err := s.create(ctx, d.Identity, d.Owner, wire.DesireWrite{ResourceId: d.OriginID},
+	w, err := s.create(ctx, d.Identity, desire.TypeDelete, d.Owner, wire.DesireWrite{ResourceId: d.OriginID},
 		func(*wire.Desire) bool { return true })
 	if err != nil {
 		return desire.DeleteDesire{}, fmt.Errorf("create delete record: %w", err)
@@ -232,7 +247,7 @@ func (s *Store) DeleteDeleteDesire(ctx context.Context, id desire.Identity, owne
 
 // CreateReadDesire implements desire.SpecStore.
 func (s *Store) CreateReadDesire(ctx context.Context, d desire.ReadDesire) (desire.ReadDesire, error) {
-	w, err := s.create(ctx, d.Identity, d.Owner,
+	w, err := s.create(ctx, d.Identity, desire.TypeRead, d.Owner,
 		wire.DesireWrite{ResourceId: d.OriginID, TargetVersion: d.TargetVersion},
 		func(w *wire.Desire) bool { return w.TargetVersion == d.TargetVersion })
 	if err != nil {

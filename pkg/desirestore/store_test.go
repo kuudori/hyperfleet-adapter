@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -806,6 +807,53 @@ func TestMismatchedTypeAccessorsMakeNoRequest(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, created.Version, got.Version)
 	assert.JSONEq(t, string(configMap("typed-guard", 1)), string(got.Spec.KubeContent))
+}
+
+func TestMismatchedTypeCreatesMakeNoRequest(t *testing.T) {
+	f := newFakeServer(t, "")
+	s, _ := newTestStore(t, f.srv.URL)
+	ctx := t.Context()
+
+	// The owner and resource_id are valid in every call, so a missing type
+	// guard cannot hide behind an earlier failure.
+	id := coreID(desire.TypeApply, "create-guard")
+	calls := []struct {
+		name string
+		run  func(id desire.Identity) error
+		want desire.DesireType
+	}{
+		{"CreateApplyDesire", func(id desire.Identity) error {
+			_, err := s.CreateApplyDesire(ctx, newApply(id, configMap("create-guard", 1)))
+			return err
+		}, desire.TypeApply},
+		{"CreateDeleteDesire", func(id desire.Identity) error {
+			_, err := s.CreateDeleteDesire(ctx, desire.DeleteDesire{Identity: id, Owner: testOwner, OriginID: testOrigin})
+			return err
+		}, desire.TypeDelete},
+		{"CreateReadDesire", func(id desire.Identity) error {
+			_, err := s.CreateReadDesire(ctx, desire.ReadDesire{
+				Identity: id, Owner: testOwner, OriginID: testOrigin, TargetVersion: "v1",
+			})
+			return err
+		}, desire.TypeRead},
+	}
+	for _, call := range calls {
+		for _, kind := range desire.AllTypes() {
+			if kind == call.want {
+				continue
+			}
+			t.Run(call.name+" with "+string(kind)+" identity", func(t *testing.T) {
+				wrong := id
+				wrong.Type = kind
+				var ue *UsageError
+				require.ErrorAs(t, call.run(wrong), &ue)
+				assert.Contains(t, ue.Error(), fmt.Sprintf("%q", call.want))
+			})
+		}
+	}
+
+	// No create reached the network, so no record of any type exists.
+	assert.Empty(t, f.recorded())
 }
 
 func TestDeleteByPrefixUnsupported(t *testing.T) {
