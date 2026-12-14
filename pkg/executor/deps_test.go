@@ -16,14 +16,20 @@ import (
 // import can add hundreds of packages to their builds.
 //
 // Viper is not listed: pkg/executor reaches it through internal/configloader.
-// Maestro and ocm-sdk-go are not listed: HYPERFLEET-1504 removed them from go.mod.
 var deniedDependencies = []struct {
 	prefix string
 	reason string
 }{
 	{
-		// The work/v1 API types in open-cluster-management.io/api stay
-		// allowed. Deny the SDK, not the API types.
+		prefix: "github.com/openshift-online/maestro",
+		reason: "Maestro transport belongs outside the executor",
+	},
+	{
+		prefix: "github.com/openshift-online/ocm-sdk-go",
+		reason: "OpenShift Cluster Manager clients belong outside the executor",
+	},
+	{
+		// This allows work/v1 types from open-cluster-management.io/api if needed.
 		prefix: "open-cluster-management.io/sdk-go",
 		reason: "OCM SDK: transports stay outside the executor since HYPERFLEET-1686",
 	},
@@ -121,6 +127,11 @@ func TestDeniedDependencies(t *testing.T) {
 				queue = append(queue, imp)
 			}
 		}
+	}
+
+	// Check that the walk reaches a known transitive dependency through configloader.
+	if _, ok := parent["github.com/spf13/viper"]; !ok {
+		t.Fatalf("incomplete import graph from %s: expected to reach github.com/spf13/viper", root)
 	}
 
 	for _, denied := range deniedDependencies {
