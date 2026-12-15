@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os/exec"
 	"slices"
@@ -11,15 +12,17 @@ import (
 	"testing"
 )
 
+type deniedDep struct {
+	prefix string
+	reason string
+}
+
 // deniedDependencies lists the module-path prefixes that pkg/executor must not
 // reach. Other modules embed the executor (test/consumer is one), and one new
 // import can add hundreds of packages to their builds.
 //
 // Viper is not listed: pkg/executor reaches it through internal/configloader.
-var deniedDependencies = []struct {
-	prefix string
-	reason string
-}{
+var deniedDependencies = []deniedDep{
 	{
 		prefix: "github.com/openshift-online/maestro",
 		reason: "Maestro transport belongs outside the executor",
@@ -108,12 +111,10 @@ func chainTo(parent map[string]string, pkg string) []string {
 	return chain
 }
 
-func TestDeniedDependencies(t *testing.T) {
-	graph, root := loadImportGraph(t)
-
-	// Breadth-first walk from the root, recording each package's parent on
-	// first visit. order preserves the visit order, so the first matching
-	// package below is the one closest to the root.
+// walkImports walks graph breadth first from root. It returns each package's
+// parent on first visit and the visit order, so the first match in order is
+// the one closest to the root.
+func walkImports(graph map[string][]string, root string) (map[string]string, []string) {
 	parent := map[string]string{root: ""}
 	order := []string{}
 	queue := []string{root}
@@ -128,21 +129,57 @@ func TestDeniedDependencies(t *testing.T) {
 			}
 		}
 	}
+	return parent, order
+}
+
+// deniedViolations returns one message per denied prefix reachable from root,
+// with the shortest import chain to the first matching package.
+func deniedViolations(graph map[string][]string, root string, denied []deniedDep) []string {
+	parent, order := walkImports(graph, root)
+	var violations []string
+	for _, d := range denied {
+		for _, pkg := range order {
+			if !hasDeniedPrefix(pkg, d.prefix) {
+				continue
+			}
+			violations = append(violations, fmt.Sprintf("%s is reachable from %s (%s):\n  %s",
+				pkg, root, d.reason,
+				strings.Join(chainTo(parent, pkg), "\n  -> ")))
+			break
+		}
+	}
+	return violations
+}
+
+func TestDeniedDependencies(t *testing.T) {
+	graph, root := loadImportGraph(t)
 
 	// Check that the walk reaches a known transitive dependency through configloader.
-	if _, ok := parent["github.com/spf13/viper"]; !ok {
+	if parent, _ := walkImports(graph, root); parent["github.com/spf13/viper"] == "" {
 		t.Fatalf("incomplete import graph from %s: expected to reach github.com/spf13/viper", root)
 	}
 
-	for _, denied := range deniedDependencies {
-		for _, pkg := range order {
-			if !hasDeniedPrefix(pkg, denied.prefix) {
-				continue
-			}
-			t.Errorf("%s is reachable from %s (%s):\n  %s",
-				pkg, root, denied.reason,
-				strings.Join(chainTo(parent, pkg), "\n  -> "))
-			break
-		}
+	for _, v := range deniedViolations(graph, root, deniedDependencies) {
+		t.Error(v)
+	}
+}
+
+func TestDeniedViolationsReportsChain(t *testing.T) {
+	graph := map[string][]string{
+		"example.com/root": {"fmt", "example.com/a"},
+		"example.com/a":    {"github.com/cloudevents/sdk-gofake", "github.com/cloudevents/sdk-go/v2/event"},
+	}
+	denied := []deniedDep{
+		{prefix: "github.com/cloudevents/sdk-go", reason: "test reason"},
+		{prefix: "github.com/openshift-online/maestro", reason: "not in graph"},
+	}
+
+	got := deniedViolations(graph, "example.com/root", denied)
+
+	// sdk-gofake must not match: the prefix only matches at a path-segment boundary.
+	want := []string{"github.com/cloudevents/sdk-go/v2/event is reachable from example.com/root (test reason):\n" +
+		"  example.com/root\n  -> example.com/a\n  -> github.com/cloudevents/sdk-go/v2/event"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("deniedViolations() = %q, want %q", got, want)
 	}
 }
