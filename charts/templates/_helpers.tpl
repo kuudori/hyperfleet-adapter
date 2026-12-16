@@ -223,7 +223,7 @@ rbac.authorization.k8s.io
 {{- end }}
 
 {{/*
-Validate a projected token path. Takes (list <values key> <path>).
+Validate a projected token path. Takes (list <values key> <path> <root>).
 */}}
 {{- define "hyperfleet-adapter.validateTokenPath" -}}
 {{- $key := index . 0 -}}
@@ -238,7 +238,11 @@ Validate a projected token path. Takes (list <values key> <path>).
 {{- fail (printf "%s has a reserved projected-token filename" $key) -}}
 {{- end -}}
 {{- $tokenDir := $tokenPath | dir -}}
-{{- range list "/etc/adapter" "/etc/broker" "/var/run/secrets/kubernetes.io/serviceaccount" -}}
+{{- $reserved := list "/etc/adapter" "/etc/broker" "/var/run/secrets/kubernetes.io/serviceaccount" -}}
+{{- if include "hyperfleet-adapter.postgresCAEnabled" (index . 2) -}}
+{{- $reserved = append $reserved "/etc/hyperfleet/db-ca" -}}
+{{- end -}}
+{{- range $reserved -}}
 {{- if or (eq $tokenDir .) (hasPrefix (printf "%s/" .) $tokenDir) (hasPrefix (printf "%s/" (trimSuffix "/" $tokenDir)) .) -}}
 {{- fail (printf "%s must not be in, under or above %s, where the pod mounts other files" $key .) -}}
 {{- end -}}
@@ -261,11 +265,11 @@ Validate required values that must not remain as placeholders.
 {{- fail "image.tag must be set (e.g. --set image.tag=abc1234)" -}}
 {{- end -}}
 {{- if .Values.adapterConfig.hyperfleetApi.auth.enabled -}}
-{{- include "hyperfleet-adapter.validateTokenPath" (list "adapterConfig.hyperfleetApi.auth.tokenPath" .Values.adapterConfig.hyperfleetApi.auth.tokenPath) -}}
+{{- include "hyperfleet-adapter.validateTokenPath" (list "adapterConfig.hyperfleetApi.auth.tokenPath" .Values.adapterConfig.hyperfleetApi.auth.tokenPath .) -}}
 {{- end -}}
 {{- if .Values.adapterConfig.desireStore.auth.enabled -}}
 {{- $tokenPath := .Values.adapterConfig.desireStore.auth.tokenPath -}}
-{{- include "hyperfleet-adapter.validateTokenPath" (list "adapterConfig.desireStore.auth.tokenPath" $tokenPath) -}}
+{{- include "hyperfleet-adapter.validateTokenPath" (list "adapterConfig.desireStore.auth.tokenPath" $tokenPath .) -}}
 {{- if and .Values.adapterConfig.hyperfleetApi.auth.enabled (eq ($tokenPath | dir) (.Values.adapterConfig.hyperfleetApi.auth.tokenPath | dir)) -}}
 {{- fail "adapterConfig.desireStore.auth.tokenPath and adapterConfig.hyperfleetApi.auth.tokenPath must be in different directories" -}}
 {{- end -}}

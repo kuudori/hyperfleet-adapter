@@ -588,15 +588,7 @@ func runServe(flags *pflag.FlagSet) error {
 
 	// Monitor subscription errors
 	fatalErrCh := make(chan error, 1)
-	go func() {
-		for subErr := range subscriber.Errors() {
-			slog.ErrorContext(ctx, "subscription error", "error", subErr)
-			select {
-			case fatalErrCh <- subErr:
-			default:
-			}
-		}
-	}()
+	go monitorSubscriptionErrors(ctx, subscriber.Errors(), fatalErrCh)
 
 	slog.InfoContext(ctx, "adapter started, waiting for events...")
 
@@ -638,6 +630,19 @@ func runServe(flags *pflag.FlagSet) error {
 	slog.InfoContext(ctx, "adapter shutdown complete")
 
 	return nil
+}
+
+func monitorSubscriptionErrors(ctx context.Context, errs <-chan *broker.SubscriberError, fatal chan<- error) {
+	for err := range errs {
+		slog.ErrorContext(ctx, "subscription error", "error", err)
+		if !err.Fatal {
+			continue
+		}
+		select {
+		case fatal <- err:
+		default:
+		}
+	}
 }
 
 // -----------------------------------------------------------------------------

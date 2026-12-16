@@ -426,6 +426,22 @@ test-helm: verify-helm-docs ## Test Helm charts (lint, template, validate, kubec
 		echo "$$output" | $(call gotool,kubeconform) $(KUBECONFORM_FLAGS)
 	@echo "PostgreSQL broker template OK"
 	@echo ""
+	@echo "Testing PostgreSQL CA and projected token mount paths..."
+	@set -e; set -- test-release charts/ \
+		--set image.registry=quay.io --set image.repository=openshift-hyperfleet/hyperfleet-adapter \
+		--set image.tag=test --set adapterConfig.yaml="apiVersion: hyperfleet.redhat.com/v1alpha1" \
+		--set adapterTaskConfig.yaml="apiVersion: hyperfleet.redhat.com/v1alpha1" \
+		--set broker.type=postgres --set broker.postgres.secretName=es-conn \
+		--set adapterConfig.hyperfleetApi.auth.enabled=true --set adapterConfig.desireStore.auth.enabled=true; \
+	helm template "$$@" >/dev/null; \
+	for client in hyperfleetApi desireStore; do \
+		key=adapterConfig.$$client.auth.tokenPath; \
+		if output=$$(helm template "$$@" --set "$$key=/etc/hyperfleet/db-ca/token" 2>&1); then \
+			echo "FAIL: $$key overlaps the CA mount"; exit 1; \
+		fi; \
+		echo "$$output" | grep -qF "$$key must not be in, under or above /etc/hyperfleet/db-ca"; \
+		helm template "$$@" --set "$$key=/etc/hyperfleet/db-ca/token" --set broker.postgres.sslmode=disable >/dev/null; \
+	done
 	@echo "Testing that postgres without a connection Secret fails validation..."
 	@if output=$$(helm template test-release charts/ \
 		--set image.registry=quay.io \

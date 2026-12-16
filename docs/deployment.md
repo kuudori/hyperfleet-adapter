@@ -147,7 +147,7 @@ When using individual properties, `broker.type` must be set to `googlepubsub`, `
 
 ### PostgreSQL
 
-The PostgreSQL broker reads events from the `event_store` database. Create the connection Secret in the release namespace before you install the chart. The chart creates no Secret.
+The PostgreSQL broker reads events from the `event_store` database. Create the connection Secret in the release namespace before you install the chart. The chart creates no Secret. Store the password in a file named `db.password` readable only by its owner (mode `0600`), with no trailing newline. Kubernetes stores every byte in the file.
 
 ```bash
 kubectl create secret generic es-conn \
@@ -155,7 +155,7 @@ kubectl create secret generic es-conn \
   --from-literal=db.port=5432 \
   --from-literal=db.name=event_store \
   --from-literal=db.user=event_store_app \
-  --from-literal=db.password='<password>' \
+  --from-file=db.password=./db.password \
   --from-file=ca.crt=./ca.crt
 ```
 

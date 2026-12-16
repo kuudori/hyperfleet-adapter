@@ -14,9 +14,24 @@ import (
 	"github.com/openshift-hyperfleet/hyperfleet-adapter/internal/transportregistry"
 	"github.com/openshift-hyperfleet/hyperfleet-adapter/pkg/constants"
 	"github.com/openshift-hyperfleet/hyperfleet-adapter/pkg/health"
+	"github.com/openshift-hyperfleet/hyperfleet-broker/broker"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestMonitorSubscriptionErrors(t *testing.T) {
+	skipped := &broker.SubscriberError{Op: "receive", Err: fmt.Errorf("event skipped")}
+	stopped := &broker.SubscriberError{Op: "router", Fatal: true, Err: fmt.Errorf("router stopped")}
+	errs := make(chan *broker.SubscriberError, 2)
+	errs <- skipped
+	errs <- stopped
+	close(errs)
+
+	fatal := make(chan error, 1)
+	monitorSubscriptionErrors(t.Context(), errs, fatal)
+	require.Len(t, fatal, 1)
+	require.Same(t, stopped, <-fatal)
+}
 
 func TestDryRunLogOptionsDefaults(t *testing.T) {
 	level, format := buildDryRunLogOptions()
