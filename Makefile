@@ -95,8 +95,9 @@ verify-generate: generate ## Fail if the generated wire models differ from the c
 ##@ Testing
 
 .PHONY: test
-test: test-alerts test-consumer ## Run unit tests with race detection
+test: test-alerts test-consumer test-deps ## Run unit tests with race detection
 	$(GO) test -v -race -coverprofile=coverage.out -timeout $(TEST_TIMEOUT) \
+		-skip '^TestDeniedDependencies$$' \
 		$$($(GO) list ./... | grep -v /test/)
 
 # -mod=mod keeps unit tests green when Renovate bumps root go.mod deps
@@ -104,6 +105,10 @@ test: test-alerts test-consumer ## Run unit tests with race detection
 .PHONY: test-consumer
 test-consumer: ## Run the external consumer module against pkg/executor
 	cd test/consumer && $(GO) test -mod=mod -race -count=1 ./...
+
+.PHONY: test-deps
+test-deps: ## Fail if pkg/executor reaches a denied dependency
+	$(GO) test -count=1 -run '^TestDeniedDependencies$$' ./pkg/executor
 
 .PHONY: promtool
 promtool: ## Build the pinned promtool binary
