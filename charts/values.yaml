@@ -130,8 +130,8 @@ autoscaling:
   # -- Target memory utilization percentage
   targetMemoryUtilizationPercentage: 80
 
-# -- Broker configuration for event consumption. Supports RabbitMQ and
-# Google Pub/Sub. Use `broker.yaml` for inline config, or set `create: false`
+# -- Broker configuration for event consumption. Supports RabbitMQ,
+# Google Pub/Sub and PostgreSQL. Use `broker.yaml` for inline config, or set `create: false`
 # and provide `configMapName` to reference an existing ConfigMap.
 broker:
   # -- Create the broker ConfigMap
@@ -142,7 +142,7 @@ broker:
   # option2
   # yaml: ""
 
-  # -- Broker type (must be `googlepubsub` or `rabbitmq`)
+  # -- Broker type (must be `googlepubsub`, `rabbitmq` or `postgres`)
   type: ""
   # -- Google Pub/Sub configuration
   googlepubsub:
@@ -172,6 +172,15 @@ broker:
     exchange: ""
     # -- Exchange type
     exchangeType: "topic"
+  # -- PostgreSQL `event_store` configuration (used when `broker.type` is `postgres`).
+  # The chart creates no Secret and runs no migration; the schema must already exist.
+  postgres:
+    # -- Connection Secret with the keys `db.host`, `db.port`, `db.name`, `db.user`
+    # (`event_store_app`), `db.password` and `ca.crt`. Required for `postgres`.
+    secretName: ""
+    # -- TLS mode: `verify-full` (ADR-0033 floor; mounts `ca.crt` from the Secret) or `disable`
+    # (the broker library accepts it only with its dev opt-down or proxy exception)
+    sslmode: verify-full
 
 # -- Container command override
 command:

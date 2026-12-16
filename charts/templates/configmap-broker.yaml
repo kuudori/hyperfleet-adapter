@@ -1,5 +1,5 @@
 {{- if .Values.broker.create }}
-{{- $allowedTypes := list "googlepubsub" "rabbitmq" }}
+{{- $allowedTypes := list "googlepubsub" "rabbitmq" "postgres" }}
 {{- $brokerType := include "hyperfleet-adapter.brokerType" . }}
 {{- if and $brokerType (not (has $brokerType $allowedTypes)) }}
   {{- fail (printf "broker.type must be one of %s (got %q)" (join ", " $allowedTypes) $brokerType) }}
@@ -57,6 +57,16 @@ data:
         queue: {{ .Values.broker.rabbitmq.queue | quote }}
         exchange: {{ .Values.broker.rabbitmq.exchange | quote }}
         exchange_type: {{ .Values.broker.rabbitmq.exchangeType | default "topic" | quote }}
+  {{- else if eq $brokerType "postgres" }}
+  # PostgreSQL Configuration. Connection fields come from BROKER_POSTGRES_* env vars.
+  broker.yaml: |
+    broker:
+      type: postgres
+      postgres:
+        sslmode: {{ .Values.broker.postgres.sslmode | quote }}
+        {{- if include "hyperfleet-adapter.postgresCAEnabled" . }}
+        ca_cert_file: /etc/hyperfleet/db-ca/ca.crt
+        {{- end }}
   {{- end }}
   {{- end }}
 {{- end }}

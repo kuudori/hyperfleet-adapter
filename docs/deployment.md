@@ -14,7 +14,7 @@ An adapter deployment requires three pieces of configuration, all settable throu
 |--------|-----------|---------|
 | **Adapter config** | `adapterConfig.*` | Infrastructure: adapter identity, client connections, timeouts |
 | **Task config** | `adapterTaskConfig.*` | Business logic: params, preconditions, resources, status reporting |
-| **Broker config** | `broker.*` | Message broker connection: Pub/Sub or RabbitMQ settings |
+| **Broker config** | `broker.*` | Message broker connection: Pub/Sub, RabbitMQ or PostgreSQL settings |
 
 The adapter binary loads two config files at startup (adapter config + task config). The Helm chart creates ConfigMaps for both and mounts them into the pod. Some adapter config fields also have environment variable overrides — the chart auto-sets several of these from dedicated Helm values, and you can set additional ones via the `env` list.
 
@@ -139,11 +139,42 @@ The broker config controls the message broker connection. It can be sourced in t
 
 | Option | Helm value | Description |
 |--------|-----------|-------------|
-| Individual properties | `broker.googlepubsub.*` or `broker.rabbitmq.*` | Chart builds the broker YAML |
+| Individual properties | `broker.googlepubsub.*`, `broker.rabbitmq.*` or `broker.postgres.*` | Chart builds the broker YAML |
 | Inline YAML | `broker.yaml` | Full broker config as a YAML string |
 | Existing ConfigMap | `broker.configMapName` | Pre-existing ConfigMap (set `broker.create: false`) |
 
-When using individual properties, `broker.type` must be set to `googlepubsub` or `rabbitmq`. See the [Helm Values Reference](../charts/README.md) for the full list of `broker.googlepubsub.*` and `broker.rabbitmq.*` parameters with defaults. For broker config semantics (queue naming, fan-out behavior, exchange coupling), see the [Configuration Reference](configuration.md#broker-clientsbroker).
+When using individual properties, `broker.type` must be set to `googlepubsub`, `rabbitmq` or `postgres`. See the [Helm Values Reference](../charts/README.md) for the full list of `broker.googlepubsub.*`, `broker.rabbitmq.*` and `broker.postgres.*` parameters with defaults. For broker config semantics (queue naming, fan-out behavior, exchange coupling), see the [Configuration Reference](configuration.md#broker-clientsbroker).
+
+### PostgreSQL
+
+The PostgreSQL broker reads events from the `event_store` database. Create the connection Secret in the release namespace before you install the chart. The chart creates no Secret.
+
+```bash
+kubectl create secret generic es-conn \
+  --from-literal=db.host=postgres.example.svc \
+  --from-literal=db.port=5432 \
+  --from-literal=db.name=event_store \
+  --from-literal=db.user=event_store_app \
+  --from-literal=db.password='<password>' \
+  --from-file=ca.crt=./ca.crt
+```
+
+Then set the values:
+
+```yaml
+broker:
+  type: postgres
+  postgres:
+    secretName: es-conn
+    sslmode: verify-full   # default
+```
+
+- The chart maps the `db.*` keys to `BROKER_POSTGRES_*` environment variables and mounts `ca.crt` at `/etc/hyperfleet/db-ca/ca.crt`. `sslmode: disable` mounts nothing.
+- The adapter runs no migration and adds no init container. The `event_store` schema must exist before the adapter starts. Until then, the pod restarts.
+- Set `clients.broker.topic` in the adapter config to the sentinel's `clients.broker.topic`.
+- Replicas of one release share one `subscription_id` and reserve disjoint ranges of events (ADR-0031). Each event goes to one replica, so you can scale `replicaCount` or the autoscaler.
+
+For the `broker.yaml` block, the defaults and the coupling with the sentinel, see [PostgreSQL](configuration.md#postgresql).
 
 ---
 
@@ -233,6 +264,11 @@ The chart automatically sets these environment variables from Helm values:
 | `HYPERFLEET_BROKER_TOPIC` | `broker.googlepubsub.topic` | When broker type is `googlepubsub` |
 | `BROKER_URL` | `broker.rabbitmq.url` | When broker type is `rabbitmq` |
 | `BROKER_QUEUE` | `broker.rabbitmq.queue` | When broker type is `rabbitmq` |
+| `BROKER_POSTGRES_HOST` | Secret `broker.postgres.secretName`, key `db.host` | When broker type is `postgres` |
+| `BROKER_POSTGRES_PORT` | Secret `broker.postgres.secretName`, key `db.port` | When broker type is `postgres` |
+| `BROKER_POSTGRES_DATABASE` | Secret `broker.postgres.secretName`, key `db.name` | When broker type is `postgres` |
+| `BROKER_POSTGRES_USER` | Secret `broker.postgres.secretName`, key `db.user` | When broker type is `postgres` |
+| `BROKER_POSTGRES_PASSWORD` | Secret `broker.postgres.secretName`, key `db.password` | When broker type is `postgres` |
 | `HYPERFLEET_TRACING_ENABLED` | `monitoring.tracing.enabled` | Always |
 | `OTEL_SERVICE_NAME` | `monitoring.tracing.serviceName` | When tracing is enabled |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `monitoring.tracing.otlpEndpoint` | When tracing is enabled |

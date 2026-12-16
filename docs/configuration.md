@@ -198,16 +198,16 @@ Other version strings and non-string YAML values are also rejected.
 
 ### Broker (`clients.broker`)
 
-These fields appear in the **adapter deployment config** and control which events the adapter consumes. The actual broker connection details (URL, credentials, exchange) live in a separate `broker.yaml` file managed by the Helm chart.
+These fields appear in the **adapter deployment config** and control which events the adapter consumes. The broker connection details (URL, credentials, exchange, database) live in a separate `broker.yaml` file and, for PostgreSQL, in `BROKER_POSTGRES_*` environment variables. The Helm chart manages both.
 
-- `subscription_id` (string, required): A unique identifier for this adapter instance's subscription. **Must be unique across adapter instances** that should each receive all events independently (fan-out). Two adapters with the same `subscription_id` and same queue name will share a queue and compete for messages — each event goes to only one of them.
-- `topic` (string, required): For RabbitMQ, this is the AMQP queue name prefix (not a routing key — see below). Set it to a meaningful value that identifies this adapter's event stream (e.g. `hyperfleet-clusters`). For Google Pub/Sub this is the Pub/Sub topic name.
+- `subscription_id` (string, required): A unique identifier for this adapter instance's subscription. **Must be unique across adapter instances** that should each receive all events independently (fan-out). Two adapters with the same `subscription_id` and same queue name will share a queue and compete for messages — each event goes to only one of them. With PostgreSQL, replicas with the same `subscription_id` and `topic` share one cursor and compete in the same way.
+- `topic` (string, required): For RabbitMQ, this is the AMQP queue name prefix (not a routing key — see below). Set it to a meaningful value that identifies this adapter's event stream (e.g. `hyperfleet-clusters`). For Google Pub/Sub this is the Pub/Sub topic name. For PostgreSQL this is the event log topic. It must equal the sentinel's `clients.broker.topic`.
 
 Set these values directly in the adapter config YAML. The env var overrides (`HYPERFLEET_BROKER_SUBSCRIPTION_ID`, `HYPERFLEET_BROKER_TOPIC`) exist as an escape hatch but are not required — values in the YAML take effect without them.
 
 ### Broker connection config (`broker.yaml`)
 
-The broker connection is configured separately, via a mounted `broker.yaml` (or the Helm `broker.*` values). This file is read by the hyperfleet-broker library directly and **does not support Viper/env var overrides** — it is pure YAML.
+The broker connection is configured separately, via a mounted `broker.yaml` (or the Helm `broker.*` values). The hyperfleet-broker library reads this file directly. The adapter's Viper overrides and CLI flags do not apply to it. For PostgreSQL, the library also reads `BROKER_POSTGRES_<FIELD>` environment variables (for example `BROKER_POSTGRES_HOST`), which override the file.
 
 #### Google Pub/Sub
 
@@ -251,6 +251,55 @@ The queue-to-exchange binding always uses an **empty routing key** — all queue
 **Fan-out vs competing consumers.** Because queue name is derived from both `topic` and `subscription_id`, two adapters sharing the same values for both fields will land on the same queue and compete (each event goes to one adapter). Give each adapter instance a unique `subscription_id` in its adapter config YAML to ensure each gets an independent copy of every event.
 
 `url` and `exchange` are required. `queue` is optional.
+
+#### PostgreSQL
+
+The `postgres` type consumes events from the `event_store` database. The chart renders only the TLS settings into `broker.yaml`:
+
+```yaml
+broker:
+  type: postgres
+  postgres:
+    sslmode: "verify-full"                       # verify-full (default) or disable
+    ca_cert_file: /etc/hyperfleet/db-ca/ca.crt   # rendered only for verify-full
+```
+
+The chart sets the connection fields as environment variables from the Secret named in `broker.postgres.secretName`. The library assembles the connection string from these fields. No connection string appears in values or in the Secret.
+
+| Field | Environment variable | Secret key | Default |
+|-------|----------------------|------------|---------|
+| `host` | `BROKER_POSTGRES_HOST` | `db.host` | none, required |
+| `port` | `BROKER_POSTGRES_PORT` | `db.port` | `5432` |
+| `database` | `BROKER_POSTGRES_DATABASE` | `db.name` | none, required |
+| `user` | `BROKER_POSTGRES_USER` | `db.user` | none, required |
+| `password` | `BROKER_POSTGRES_PASSWORD` | `db.password` | empty |
+| `ca_cert_file` | not set by the chart | `ca.crt` | none, required for `verify-full` |
+
+Use the `event_store_app` role for `db.user`. The chart mounts the Secret's `ca.crt` key at `/etc/hyperfleet/db-ca/ca.crt` when `sslmode` is `verify-full`.
+
+The behavior settings have no chart values. To change one, set `BROKER_POSTGRES_<FIELD>` in the chart's `env` list. The library defaults are:
+
+| Field | Default | Purpose |
+|-------|---------|---------|
+| `pool_max_conns` | `10` | Connection pool size |
+| `poll_interval` | `1s` | Idle poll cadence |
+| `fetch_cooldown` | `100ms` | Pause after a range, so replicas of one subscription interleave |
+| `batch_size` | `10` | Events reserved per range claim |
+| `grace_period` | `5s` | Wait before a sequence hole is skipped as a rolled-back insert. Must exceed the longest publish transaction, or the skip can drop an in-flight event |
+| `lease_duration` | `30s` | Lifetime of a range claim, used for crash recovery |
+| `max_attempts` | `5` | Delivery attempts per event before the subscription skips it |
+| `retry_backoff` | `200ms` | Delay before a released range is reclaimed |
+| `retention` | `24h` | Window the subscriber passes to the maintenance routine, which drops expired partitions |
+
+Keep `retention` the same for every subscriber of one database. The shortest window of any caller decides which partitions the routine drops. See the [hyperfleet-broker README](https://github.com/openshift-hyperfleet/hyperfleet-broker#postgresql-configuration-event-log-backend) for each field.
+
+**Connecting to the sentinel.** The sentinel appends each event to the event log under its `clients.broker.topic`. The adapter's `clients.broker.topic` must match it exactly. This topic replaces the RabbitMQ exchange as the only coupling point between sentinel and adapter. Each `subscription_id` has its own cursor, so adapters with different IDs each receive every event. A new subscription starts at the current end of the topic.
+
+**Replicas.** Replicas that share one `subscription_id` reserve disjoint sequence ranges (ADR-0031), so each event goes to one replica. Scaling `replicaCount` or the autoscaler is safe. Delivery is at-least-once within a subscription while events are inside the retention window (ADR-0031). A publish transaction that outlasts `grace_period` can lose its event, so `grace_period` must exceed the longest publish transaction.
+
+**Schema and partitions.** The adapter connects as `event_store_app` and runs no migration. The `event_store` schema comes from the hyperfleet-broker migrations. The Sentinel chart is the planned executor (HYPERFLEET-1879). Until the schema exists, the adapter exits at startup and Kubernetes restarts it. Subscribers create and rotate the daily partitions through the `broker_maintenance` routine. The migrations create no partition and no default partition.
+
+**TLS.** `verify-full` with `ca_cert_file` is the transport floor of ADR-0033. The library rejects `require` and `verify-ca` at startup, and the chart schema rejects them too. The library accepts `disable` only with `BROKER_POSTGRES_DEV_OPT_DOWN=true` (local development) or `BROKER_POSTGRES_PROXY_EXCEPTION=true` (TLS ends at a proxy in the same pod). Set either through the chart's `env` list.
 
 ### Kubernetes (`clients.kubernetes`)
 

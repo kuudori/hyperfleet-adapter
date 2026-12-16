@@ -194,6 +194,7 @@
           "enum": [
             "googlepubsub",
             "rabbitmq",
+            "postgres",
             ""
           ]
         },
@@ -264,6 +265,24 @@
             "routingKey": {
               "type": "string",
               "description": "Routing key for message publishing"
+            }
+          }
+        },
+        "postgres": {
+          "type": "object",
+          "description": "PostgreSQL event_store configuration",
+          "properties": {
+            "secretName": {
+              "type": "string",
+              "description": "Connection Secret with keys db.host, db.port, db.name, db.user, db.password and ca.crt"
+            },
+            "sslmode": {
+              "type": "string",
+              "description": "TLS mode",
+              "enum": [
+                "verify-full",
+                "disable"
+              ]
             }
           }
         }

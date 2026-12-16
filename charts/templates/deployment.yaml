@@ -3,6 +3,7 @@
 {{- $brokerConfigValid := include "hyperfleet-adapter.helmValidateBrokerIsConfigured" . }}
 {{- $adapterConfigValid := include "hyperfleet-adapter.helmValidateAdapterIsConfigured" . }}
 {{- $adapterTaskConfigValid := include "hyperfleet-adapter.helmValidateAdapterTaskIsConfigured" . }}
+{{- include "hyperfleet-adapter.validatePostgres" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -140,6 +141,9 @@ spec:
             - name: BROKER_QUEUE
               value: {{ .Values.broker.rabbitmq.queue | quote }}
             {{- end }}
+            {{- if eq $brokerType "postgres" }}
+            {{- include "hyperfleet-adapter.postgresEnv" . | nindent 12 }}
+            {{- end }}
           {{- if .Values.livenessProbe.enabled }}
           livenessProbe:
             {{- include "hyperfleet-adapter.renderProbe" (dict "probe" .Values.livenessProbe "defaultPath" "/healthz" "defaultPort" "http") | nindent 12 }}
@@ -166,6 +170,11 @@ spec:
               mountPath: /etc/broker/broker.yaml
               subPath: broker.yaml
               readOnly: true
+            {{- if include "hyperfleet-adapter.postgresCAEnabled" . }}
+            - name: db-ca
+              mountPath: /etc/hyperfleet/db-ca
+              readOnly: true
+            {{- end }}
             {{- if .Values.adapterConfig.hyperfleetApi.auth.enabled }}
             - name: hyperfleet-api-token
               mountPath: {{ .Values.adapterConfig.hyperfleetApi.auth.tokenPath | dir }}
@@ -198,6 +207,14 @@ spec:
             items:
               - key: broker.yaml
                 path: broker.yaml
+        {{- if include "hyperfleet-adapter.postgresCAEnabled" . }}
+        - name: db-ca
+          secret:
+            secretName: {{ .Values.broker.postgres.secretName | quote }}
+            items:
+              - key: ca.crt
+                path: ca.crt
+        {{- end }}
         {{- if .Values.adapterConfig.hyperfleetApi.auth.enabled }}
         - name: hyperfleet-api-token
           projected:

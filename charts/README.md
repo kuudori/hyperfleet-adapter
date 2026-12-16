@@ -58,9 +58,9 @@ helm install hyperfleet-adapter oci://REGISTRY/hyperfleet-adapter \
 | autoscaling.minReplicas | int | `1` | Minimum number of replicas |
 | autoscaling.targetCPUUtilizationPercentage | int | `80` | Target CPU utilization percentage |
 | autoscaling.targetMemoryUtilizationPercentage | int | `80` | Target memory utilization percentage |
-| broker | object | `{"create":true,"googlepubsub":{"createSubscriptionIfMissing":false,"createTopicIfMissing":false,"deadLetterTopic":"","expirationTTL":"","messageRetentionDuration":"","projectId":"","subscriptionId":"","topic":""},"rabbitmq":{"exchange":"","exchangeType":"topic","queue":"","url":""},"type":""}` | Broker configuration for event consumption. Supports RabbitMQ and Google Pub/Sub. Use `broker.yaml` for inline config, or set `create: false` and provide `configMapName` to reference an existing ConfigMap. |
+| broker | object | `{"create":true,"googlepubsub":{"createSubscriptionIfMissing":false,"createTopicIfMissing":false,"deadLetterTopic":"","expirationTTL":"","messageRetentionDuration":"","projectId":"","subscriptionId":"","topic":""},"postgres":{"secretName":"","sslmode":"verify-full"},"rabbitmq":{"exchange":"","exchangeType":"topic","queue":"","url":""},"type":""}` | Broker configuration for event consumption. Supports RabbitMQ, Google Pub/Sub and PostgreSQL. Use `broker.yaml` for inline config, or set `create: false` and provide `configMapName` to reference an existing ConfigMap. |
 | broker.create | bool | `true` | Create the broker ConfigMap |
-| broker.type | string | `""` | Broker type (must be `googlepubsub` or `rabbitmq`) |
+| broker.type | string | `""` | Broker type (must be `googlepubsub`, `rabbitmq` or `postgres`) |
 | broker.googlepubsub | object | `{"createSubscriptionIfMissing":false,"createTopicIfMissing":false,"deadLetterTopic":"","expirationTTL":"","messageRetentionDuration":"","projectId":"","subscriptionId":"","topic":""}` | Google Pub/Sub configuration |
 | broker.googlepubsub.projectId | string | `""` | GCP project ID |
 | broker.googlepubsub.topic | string | `""` | Pub/Sub topic name |
@@ -75,6 +75,9 @@ helm install hyperfleet-adapter oci://REGISTRY/hyperfleet-adapter \
 | broker.rabbitmq.queue | string | `""` | Queue name prefix (derived from topic+subscriptionId if omitted) |
 | broker.rabbitmq.exchange | string | `""` | Exchange name |
 | broker.rabbitmq.exchangeType | string | `"topic"` | Exchange type |
+| broker.postgres | object | `{"secretName":"","sslmode":"verify-full"}` | PostgreSQL `event_store` configuration (used when `broker.type` is `postgres`). The chart creates no Secret and runs no migration; the schema must already exist. |
+| broker.postgres.secretName | string | `""` | Connection Secret with the keys `db.host`, `db.port`, `db.name`, `db.user` (`event_store_app`), `db.password` and `ca.crt`. Required for `postgres`. |
+| broker.postgres.sslmode | string | `"verify-full"` | TLS mode: `verify-full` (ADR-0033 floor; mounts `ca.crt` from the Secret) or `disable` (the broker library accepts it only with its dev opt-down or proxy exception) |
 | command | list | `["/app/adapter"]` | Container command override |
 | containerPorts | list | `[{containerPort: 8080, name: http}, {containerPort: 9090, name: metrics}]` | Container ports exposed by the adapter |
 | env | list | `[]` | Additional environment variables injected into the adapter container |

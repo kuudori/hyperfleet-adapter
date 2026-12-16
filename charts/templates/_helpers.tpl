@@ -334,7 +334,7 @@ Determine the broker type.
 broker.type must be set explicitly — inference from sub-keys is not supported.
 */}}
 {{- define "hyperfleet-adapter.brokerType" -}}
-{{- required "broker.type must be set to one of: googlepubsub, rabbitmq" .Values.broker.type -}}
+{{- required "broker.type must be set to one of: googlepubsub, rabbitmq, postgres" .Values.broker.type -}}
 {{- end }}
 
 {{/*
@@ -399,6 +399,39 @@ Validate that required fields are set for the resolved broker type.
     {{- fail "broker.rabbitmq.exchange is required when broker type is rabbitmq" -}}
   {{- end -}}
 {{- end -}}
+{{- end }}
+
+{{/*
+True (non-empty) when the PostgreSQL broker verifies the server with a CA bundle.
+*/}}
+{{- define "hyperfleet-adapter.postgresCAEnabled" -}}
+{{- if and (eq (include "hyperfleet-adapter.brokerType" .) "postgres") (eq (.Values.broker.postgres.sslmode | toString) "verify-full") -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+Fail when broker.type is postgres and the connection Secret name is blank.
+Runs from the Deployment so it also covers a raw broker.yaml or an existing ConfigMap.
+*/}}
+{{- define "hyperfleet-adapter.validatePostgres" -}}
+{{- if and (eq (include "hyperfleet-adapter.brokerType" .) "postgres") (not (trim (toString .Values.broker.postgres.secretName))) -}}
+  {{- fail "broker.postgres.secretName must be set when broker.type is postgres" -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+PostgreSQL connection env vars read by the broker library, taken from the connection Secret.
+*/}}
+{{- define "hyperfleet-adapter.postgresEnv" -}}
+{{- $secret := .Values.broker.postgres.secretName | quote -}}
+{{- range $env, $key := dict "BROKER_POSTGRES_HOST" "db.host" "BROKER_POSTGRES_PORT" "db.port" "BROKER_POSTGRES_DATABASE" "db.name" "BROKER_POSTGRES_USER" "db.user" "BROKER_POSTGRES_PASSWORD" "db.password" }}
+- name: {{ $env }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ $secret }}
+      key: {{ $key }}
+{{- end }}
 {{- end }}
 
 

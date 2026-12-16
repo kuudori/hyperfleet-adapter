@@ -396,6 +396,99 @@ test-helm: verify-helm-docs ## Test Helm charts (lint, template, validate, kubec
 	fi
 	@echo "RabbitMQ missing exchange validation OK"
 	@echo ""
+	@echo "Testing template with PostgreSQL broker..."
+	@output=$$(helm template test-release charts/ \
+		--set image.registry=quay.io \
+		--set image.repository=openshift-hyperfleet/hyperfleet-adapter \
+		--set image.tag=test \
+		--set replicaCount=2 \
+		--set adapterConfig.yaml="$$(printf 'clients:\n  broker:\n    subscription_id: adapter-sub')" \
+		--set adapterTaskConfig.yaml="apiVersion: hyperfleet.redhat.com/v1alpha1" \
+		--set broker.create=true \
+		--set broker.type=postgres \
+		--set broker.postgres.secretName=es-conn) \
+		&& echo "$$output" | grep -q 'type: postgres' \
+		&& echo "$$output" | grep -qF 'sslmode: "verify-full"' \
+		&& echo "$$output" | grep -qF 'ca_cert_file: /etc/hyperfleet/db-ca/ca.crt' \
+		&& echo "$$output" | grep -qF 'mountPath: /etc/hyperfleet/db-ca' \
+		&& echo "$$output" | grep -qF 'replicas: 2' \
+		&& [ "$$(echo "$$output" | grep -c 'subscription_id: adapter-sub')" = 1 ] \
+		&& ! echo "$$output" | grep -q 'initContainers:' \
+		|| { echo "ERROR: expected the PostgreSQL broker config, CA mount, 2 replicas, one subscription_id and no init container"; exit 1; }; \
+		for pair in HOST:db.host PORT:db.port DATABASE:db.name USER:db.user PASSWORD:db.password; do \
+			echo "$$output" | grep -A4 "name: BROKER_POSTGRES_$${pair%%:*}$$" | grep -qF "name: \"es-conn\"" \
+			&& echo "$$output" | grep -A4 "name: BROKER_POSTGRES_$${pair%%:*}$$" | grep -qF "key: $${pair#*:}" \
+			|| { echo "ERROR: expected BROKER_POSTGRES_$${pair%%:*} from Secret es-conn key $${pair#*:}"; exit 1; }; \
+		done; \
+		echo "$$output" | grep -A8 'name: db-ca$$' | grep -qF 'secretName: "es-conn"' \
+		&& echo "$$output" | grep -A8 'name: db-ca$$' | grep -qF 'key: ca.crt' \
+		|| { echo "ERROR: expected the db-ca volume from Secret es-conn key ca.crt"; exit 1; }; \
+		echo "$$output" | $(call gotool,kubeconform) $(KUBECONFORM_FLAGS)
+	@echo "PostgreSQL broker template OK"
+	@echo ""
+	@echo "Testing that postgres without a connection Secret fails validation..."
+	@if output=$$(helm template test-release charts/ \
+		--set image.registry=quay.io \
+		--set image.repository=openshift-hyperfleet/hyperfleet-adapter \
+		--set image.tag=test \
+		--set adapterConfig.yaml="apiVersion: hyperfleet.redhat.com/v1alpha1" \
+		--set adapterTaskConfig.yaml="apiVersion: hyperfleet.redhat.com/v1alpha1" \
+		--set broker.create=true \
+		--set broker.type=postgres 2>&1); then \
+		echo "ERROR: expected helm template to fail when broker.postgres.secretName is missing"; exit 1; \
+	fi; \
+	echo "$$output" | grep -q 'broker.postgres.secretName must be set' \
+		|| { echo "ERROR: unexpected failure: $$output"; exit 1; }
+	@echo "PostgreSQL missing Secret validation OK"
+	@echo ""
+	@echo "Testing that postgres with a raw broker.yaml still requires the connection Secret..."
+	@if output=$$(helm template test-release charts/ \
+		--set image.registry=quay.io \
+		--set image.repository=openshift-hyperfleet/hyperfleet-adapter \
+		--set image.tag=test \
+		--set adapterConfig.yaml="apiVersion: hyperfleet.redhat.com/v1alpha1" \
+		--set adapterTaskConfig.yaml="apiVersion: hyperfleet.redhat.com/v1alpha1" \
+		--set broker.create=true \
+		--set broker.type=postgres \
+		--set broker.yaml="$$(printf 'broker:\n  type: postgres')" 2>&1); then \
+		echo "ERROR: expected helm template to fail for a raw broker.yaml without broker.postgres.secretName"; exit 1; \
+	fi; \
+	echo "$$output" | grep -q 'broker.postgres.secretName must be set' \
+		|| { echo "ERROR: unexpected failure: $$output"; exit 1; }
+	@echo "PostgreSQL raw broker.yaml validation OK"
+	@echo ""
+	@echo "Testing that postgres with sslmode=disable renders no CA wiring..."
+	@output=$$(helm template test-release charts/ \
+		--set image.registry=quay.io \
+		--set image.repository=openshift-hyperfleet/hyperfleet-adapter \
+		--set image.tag=test \
+		--set adapterConfig.yaml="apiVersion: hyperfleet.redhat.com/v1alpha1" \
+		--set adapterTaskConfig.yaml="apiVersion: hyperfleet.redhat.com/v1alpha1" \
+		--set broker.create=true \
+		--set broker.type=postgres \
+		--set broker.postgres.secretName=es-conn \
+		--set broker.postgres.sslmode=disable) \
+		&& echo "$$output" | grep -qF 'sslmode: "disable"' \
+		&& ! echo "$$output" | grep -qE 'db-ca|ca_cert_file' \
+		|| { echo "ERROR: expected sslmode disable and no CA wiring in rendered output"; exit 1; }; \
+		echo "$$output" | $(call gotool,kubeconform) $(KUBECONFORM_FLAGS)
+	@echo "PostgreSQL sslmode=disable template OK"
+	@echo ""
+	@echo "Testing that postgres sslmode=verify-ca is rejected by the schema..."
+	@if helm template test-release charts/ \
+		--set image.registry=quay.io \
+		--set image.repository=openshift-hyperfleet/hyperfleet-adapter \
+		--set image.tag=test \
+		--set adapterConfig.yaml="apiVersion: hyperfleet.redhat.com/v1alpha1" \
+		--set adapterTaskConfig.yaml="apiVersion: hyperfleet.redhat.com/v1alpha1" \
+		--set broker.create=true \
+		--set broker.type=postgres \
+		--set broker.postgres.secretName=es-conn \
+		--set broker.postgres.sslmode=verify-ca > /dev/null 2>&1; then \
+		echo "ERROR: expected helm template to fail for sslmode=verify-ca"; exit 1; \
+	fi
+	@echo "PostgreSQL sslmode schema validation OK"
+	@echo ""
 	@echo "Testing Pub/Sub messageRetentionDuration=31d (max) is accepted..."
 	@helm template test-release charts/ \
 		--set image.registry=quay.io \

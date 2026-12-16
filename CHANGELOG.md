@@ -16,9 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `pkg/executor` fills `Result.Resources` with per-resource outcomes and `Result.Payloads` with the built post payloads, numbers as `json.Number` ([HYPERFLEET-1691](https://issues.redhat.com/browse/HYPERFLEET-1691))
 - `pkg/executor.WithMetricsRegisterer` records resource deletion metrics on a caller-supplied Prometheus registerer; metrics are off by default and require `WithAdapterName`. The new `pkg/metrics.RegisterRecorder` returns an error instead of panicking, and reuses a recorder with the same labels ([HYPERFLEET-1690](https://issues.redhat.com/browse/HYPERFLEET-1690))
 - `make test-deps` fails when Maestro, ocm-sdk-go, the OCM SDK, the broker library, the CloudEvents SDK or an OTLP exporter becomes reachable from `pkg/executor`, and runs as part of `make test` ([HYPERFLEET-1692](https://issues.redhat.com/browse/HYPERFLEET-1692))
+- `broker.type: postgres` (Helm: `broker.postgres.secretName`, `broker.postgres.sslmode`) consumes events from the PostgreSQL `event_store` with credentials and `ca.crt` from a Secret, verifies the server with `verify-full` by default and runs no migration ([HYPERFLEET-1880](https://issues.redhat.com/browse/HYPERFLEET-1880))
 
 ### Changed
 
+- The hyperfleet-broker library update adds a `broker_type` label to the `hyperfleet_broker_messages_consumed_total`, `hyperfleet_broker_errors_total` and `hyperfleet_broker_message_duration_seconds` metrics for every broker type ([HYPERFLEET-1880](https://issues.redhat.com/browse/HYPERFLEET-1880))
 - Task config load rejects a post payload that reuses a payload, param, API-call precondition or capture name. Before, the built payload silently replaced the earlier value ([HYPERFLEET-1691](https://issues.redhat.com/browse/HYPERFLEET-1691))
 
 ### Fixed
