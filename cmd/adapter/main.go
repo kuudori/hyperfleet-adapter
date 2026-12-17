@@ -635,7 +635,8 @@ func runServe(flags *pflag.FlagSet) error {
 func monitorSubscriptionErrors(ctx context.Context, errs <-chan *broker.SubscriberError, fatal chan<- error) {
 	for err := range errs {
 		slog.ErrorContext(ctx, "subscription error", "error", err)
-		if !err.Fatal {
+		// A router error means consumption stopped, but the broker marks deadline errors nonfatal.
+		if !err.Fatal && err.Op != "router" {
 			continue
 		}
 		select {

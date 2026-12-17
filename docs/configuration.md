@@ -275,6 +275,8 @@ The chart sets the connection fields as environment variables from the Secret na
 | `password` | `BROKER_POSTGRES_PASSWORD` | `db.password` | empty |
 | `ca_cert_file` | not set by the chart | `ca.crt` | none, required for `verify-full` |
 
+The Secret must contain every `db.*` key, including `db.port` and `db.password`. The library defaults do not replace a missing key: Kubernetes does not start the container until the key exists.
+
 Use the `event_store_app` role for `db.user`. The chart mounts the Secret's `ca.crt` key at `/etc/hyperfleet/db-ca/ca.crt` when `sslmode` is `verify-full`.
 
 The behavior settings have no chart values. To change one, set `BROKER_POSTGRES_<FIELD>` in the chart's `env` list. The library defaults are:
